@@ -63,7 +63,7 @@ export const AdminModeration: React.FC = () => {
   // Filter buzz posts
   const filteredBuzz = buzzList.filter(buzz => {
     if (!searchQuery.trim()) return true;
-    const resolvedAuthor = resolveAuthor(buzz.author, usersById) ?? buzz.author;
+    const resolvedAuthor = resolveAuthor(buzz.author, usersById, true) ?? buzz.author;
     const q = searchQuery.toLowerCase();
     return buzz.content.toLowerCase().includes(q) || (resolvedAuthor.name || buzz.author.name).toLowerCase().includes(q);
   });
@@ -332,7 +332,7 @@ export const AdminModeration: React.FC = () => {
               </div>
             ) : (
               filteredBuzz.map(buzz => {
-                const resolvedAuthor = resolveAuthor(buzz.author, usersById) ?? buzz.author;
+                const resolvedAuthor = resolveAuthor(buzz.author, usersById, true) ?? buzz.author;
                 return (
                 <div key={buzz.id} className="bg-[#171717] border border-white/10 hover:border-white/20 rounded-2xl p-4 flex items-start justify-between gap-4 transition-all">
                   <div className="flex items-start gap-3 min-w-0">

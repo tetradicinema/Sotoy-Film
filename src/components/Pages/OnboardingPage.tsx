@@ -26,6 +26,7 @@ import {
   OnboardingDraft,
 } from '../../utils/onboardingHelpers';
 import { sanitizeStoredLinks, validateProfileLinks } from '../../utils/profileLinks';
+import { shouldPrefillExistingOnboardingProfile } from '../../utils/authFlow';
 import { compressBuzzImage } from '../../utils/imageCompression';
 import { normalizeInterestLabel } from '../../utils/articleCategory';
 import { ProfileLink } from '../../types';
@@ -100,17 +101,23 @@ export const OnboardingPage: React.FC = () => {
   // Draft bootstrap: fresh (prefilled) values, overridden by a persisted draft
   // in sessionStorage (if any) so the wizard survives a refresh.
   // ---------------------------------------------------------------------------
-  const freshDraft = (): OnboardingDraft => ({
-    step: 1,
-    name: currentUser.name || '',
-    handle: (currentUser.handle || '').replace(/^@/, ''),
-    bio: currentUser.bio || '',
-    ...(currentUser.avatar ? { avatar: currentUser.avatar } : {}),
-    links: sanitizeStoredLinks(currentUser.links),
-    // Genres always start empty — at least one pick is required in step 4.
-    favoriteGenres: [],
-    acceptedTerms: false,
-  });
+  const freshDraft = (): OnboardingDraft => {
+    // New accounts always fill these fields themselves. Existing users who
+    // reopen the wizard (including legacy docs without the flag) may keep
+    // their real stored values.
+    const prefillExisting = shouldPrefillExistingOnboardingProfile(currentUser);
+    return {
+      step: 1,
+      name: prefillExisting ? currentUser.name || '' : '',
+      handle: prefillExisting ? (currentUser.handle || '').replace(/^@/, '') : '',
+      bio: prefillExisting ? currentUser.bio || '' : '',
+      ...(prefillExisting && currentUser.avatar ? { avatar: currentUser.avatar } : {}),
+      links: sanitizeStoredLinks(currentUser.links),
+      // Genres always start empty — at least one pick is required in step 4.
+      favoriteGenres: [],
+      acceptedTerms: false,
+    };
+  };
 
   const [initialDraft] = useState<OnboardingDraft>(() => {
     const fresh = freshDraft();
@@ -122,7 +129,7 @@ export const OnboardingPage: React.FC = () => {
       if (restored) {
         return {
           ...restored,
-          // Prefill from the current profile when the draft left a field empty.
+          // Fall back to the fresh draft when the saved draft left a field empty.
           name: restored.name || fresh.name,
           handle: restored.handle || fresh.handle,
           bio: restored.bio || fresh.bio,

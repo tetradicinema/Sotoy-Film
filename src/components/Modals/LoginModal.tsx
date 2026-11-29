@@ -7,6 +7,8 @@ export const LoginModal: React.FC = () => {
   const { 
     loginModalOpen, 
     setLoginModalOpen, 
+    authModalMode,
+    setAuthModalMode,
     logout, 
     signInWithEmail, 
     signUpWithEmail, 
@@ -19,7 +21,7 @@ export const LoginModal: React.FC = () => {
   } = useApp();
 
   // Email Auth States
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(authModalMode === 'register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -27,6 +29,11 @@ export const LoginModal: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [showRestrictedWarning, setShowRestrictedWarning] = useState(false);
   const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
+
+  // AppContext can force the register tab (e.g. Google login without a profile).
+  useEffect(() => {
+    setIsSignUp(authModalMode === 'register');
+  }, [authModalMode]);
 
   // Real-time handle uniqueness feedback state
   const [handleStatus, setHandleStatus] = useState<{
@@ -232,7 +239,7 @@ export const LoginModal: React.FC = () => {
                     setShowRestrictedWarning(false);
                     setAuthErrorMessage(null);
                     try {
-                      const success = await signInWithGoogle();
+                      const success = await signInWithGoogle(isSignUp ? 'register' : 'login');
                       if (!success) {
                         const errCode = getLastAuthErrorCode();
                         if (errCode === 'auth/popup-blocked') {
@@ -415,7 +422,7 @@ export const LoginModal: React.FC = () => {
                     onClick={async () => {
                       setLoading(true);
                       try {
-                        await signInWithGoogle();
+                        await signInWithGoogle(isSignUp ? 'register' : 'login');
                       } finally {
                         setLoading(false);
                       }
@@ -454,7 +461,9 @@ export const LoginModal: React.FC = () => {
                 id="toggle-signup-mode-btn"
                 type="button"
                 onClick={() => {
-                  setIsSignUp(!isSignUp);
+                  const nextMode = !isSignUp;
+                  setIsSignUp(nextMode);
+                  setAuthModalMode(nextMode ? 'register' : 'login');
                   setShowRestrictedWarning(false);
                   setAuthErrorMessage(null);
                   clearAuthError();

@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { getRoleBadgeStyle } from '../../utils/roleStyles';
 
 export const AdminStatsOverview: React.FC = () => {
-  const { allUsers, articles, buzzList, ratings, films } = useApp();
+  const { allUsersIncludingNonPublic: allUsers, articles, buzzList, ratings, films } = useApp();
 
   // Metric 1: Total Users and role breakdown
   const totalUsers = allUsers.length;

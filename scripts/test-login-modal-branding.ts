@@ -75,7 +75,7 @@ check('google-signin-btn id is preserved', modal.includes('id="google-signin-btn
 check('aria-label is wired to the mode label', modal.includes('aria-label={googleLabel}'));
 check(
   'signInWithGoogle wiring is preserved in both controls',
-  (modal.match(/await signInWithGoogle\(\)/g) ?? []).length === 2
+  (modal.match(/await signInWithGoogle\(isSignUp \? 'register' : 'login'\)/g) ?? []).length === 2
 );
 
 check(

@@ -19,7 +19,7 @@ import { User, UploadedFile } from '../../types';
 import { RoleBadge } from '../Common/RoleBadge';
 
 export const AdminStorageFiles: React.FC = () => {
-  const { allUsers, files, fetchAdminFiles, hasMoreFiles } = useApp();
+  const { allUsersIncludingNonPublic: allUsers, files, fetchAdminFiles, hasMoreFiles } = useApp();
 
   useEffect(() => {
     fetchAdminFiles();

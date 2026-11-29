@@ -76,6 +76,7 @@ import { getUserRankInRole } from '../../utils/leaderboard';
 import { SotoyScoreSparkline } from '../Common/SotoyScoreSparkline';
 import { MentionInput } from '../Common/MentionInput';
 import { resolveAuthor } from '../../utils/resolveAuthor';
+import { isPublicProfile } from '../../utils/authFlow';
 import { sanitizeStoredLinks } from '../../utils/profileLinks';
 import { getHost } from '../../utils/safeUrl';
 import { getBuzzExcerpt } from '../../utils/savedBuzz';
@@ -185,24 +186,38 @@ export const UserPage: React.FC = () => {
     };
   }, [effectiveUserId, allUsers, currentUser.id]);
 
-  // Determine which user profile is being visited
-  const targetUser: User = (viewedUserId && viewedUserId !== currentUser.id)
-    ? (fetchedUser || allUsers.find(u => u.id === viewedUserId) || {
-        id: viewedUserId,
-        name: 'Pengguna Sotoy',
-        handle: `@user_${viewedUserId.slice(0, 5)}`,
-        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
-        role: 'warga_sotoy',
-        roleTitle: 'Warga Sotoy',
-        bio: 'Penggemar sinema di komunitas Sotoy Film.',
-        totalReviews: 0,
-        totalBuzz: 0,
-        followers: [],
-        following: [],
-        followersCount: 0,
-        followingCount: 0,
-        hasFinishedOnboarding: true,
-      })
+  // Determine which user profile is being visited. Pending-onboarding profiles
+  // are private except to their owner and admins; everyone else gets the
+  // existing not-found profile instead of a blank name / pending handle.
+  const requestedUserId = effectiveUserId || viewedUserId;
+  const notFoundUser: User = {
+    id: requestedUserId || 'guest',
+    name: 'Pengguna Sotoy',
+    handle: `@user_${(requestedUserId || 'guest').slice(0, 5)}`,
+    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
+    role: 'warga_sotoy',
+    roleTitle: 'Warga Sotoy',
+    bio: 'Penggemar sinema di komunitas Sotoy Film.',
+    totalReviews: 0,
+    totalBuzz: 0,
+    followers: [],
+    following: [],
+    followersCount: 0,
+    followingCount: 0,
+    hasFinishedOnboarding: true,
+  };
+  const isRequestedOwnProfile = isLoggedIn && currentUser.id === requestedUserId;
+  const fetchedTarget = fetchedUser || allUsers.find(u => u.id === requestedUserId) || null;
+  const hideNonPublicTarget = Boolean(
+    requestedUserId &&
+    requestedUserId !== currentUser.id &&
+    fetchedTarget &&
+    !isRequestedOwnProfile &&
+    !isAdmin &&
+    !isPublicProfile(fetchedTarget)
+  );
+  const targetUser: User = (requestedUserId && requestedUserId !== currentUser.id)
+    ? (hideNonPublicTarget ? notFoundUser : (fetchedTarget || notFoundUser))
     : (isLoggedIn ? currentUser : GUEST_USER);
 
   const isOwnProfile = isLoggedIn && currentUser.id === targetUser.id;

@@ -76,7 +76,7 @@ export const AdminCMSArticles: React.FC = () => {
     migrateAllOldArticlesToTargetAuthor,
     navigateTo, 
     showToast,
-    allUsers,
+    allUsersIncludingNonPublic: allUsers,
     currentUser,
     isAdmin
   } = useApp();

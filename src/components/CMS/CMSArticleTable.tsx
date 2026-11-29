@@ -59,7 +59,7 @@ export const CMSArticleTable: React.FC<CMSArticleTableProps> = ({ mode = 'auto' 
   const {
     currentUser,
     articles,
-    allUsers,
+    allUsersIncludingNonPublic: allUsers,
     isAdmin: isAppAdmin,
     navigateTo,
     showToast,

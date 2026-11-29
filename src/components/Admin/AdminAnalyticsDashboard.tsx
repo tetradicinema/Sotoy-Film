@@ -140,7 +140,7 @@ const SHARE_CONTENT_LABELS: Record<ShareContentType, string> = {
 };
 
 export const AdminAnalyticsDashboard: React.FC = () => {
-  const { allUsers, buzzList, ratings, articles, films } = useApp();
+  const { allUsersIncludingNonPublic: allUsers, buzzList, ratings, articles, films } = useApp();
   const [timeRange, setTimeRange] = useState<TimeRange>('30d');
   const [granularity, setGranularity] = useState<Granularity>('daily');
   const [selectedMetric, setSelectedMetric] = useState<'all' | 'users' | 'activity'>('all');

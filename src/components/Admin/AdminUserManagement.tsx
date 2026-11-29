@@ -35,7 +35,7 @@ import { RoleBadge } from '../Common/RoleBadge';
 
 export const AdminUserManagement: React.FC = () => {
   const { 
-    allUsers, 
+    allUsersIncludingNonPublic: allUsers, 
     updateUserRole, 
     toggleUserSuspension, 
     bulkUpdateUserRoles,

@@ -47,6 +47,7 @@ import {
   getFilmYearOptions,
 } from '../../utils/filmFilters';
 import { SectionHeader } from '../Common/SectionHeader';
+import { resolveAuthor, UNAVAILABLE_AUTHOR } from '../../utils/resolveAuthor';
 
 export const FilmDatabasePage: React.FC = () => {
   const {
@@ -58,6 +59,7 @@ export const FilmDatabasePage: React.FC = () => {
     navigateTo,
     watchlist,
     allUsers,
+    usersById,
     collections,
     isItemInAnyCollection,
     addItemToCollection,
@@ -555,6 +557,13 @@ export const FilmDatabasePage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredReviews.map(rev => {
               const targetFilm = films.find(f => f.id === rev.filmId);
+              const reviewAuthor = resolveAuthor(
+                { id: rev.userId, name: rev.userName, avatar: rev.userAvatar, role: rev.userRole },
+                usersById
+              );
+              const authorName = reviewAuthor?.name || UNAVAILABLE_AUTHOR.name;
+              const authorAvatar = reviewAuthor?.avatar || UNAVAILABLE_AUTHOR.avatar;
+              const authorRole = reviewAuthor?.role || UNAVAILABLE_AUTHOR.role;
 
               return (
                 <div
@@ -567,15 +576,15 @@ export const FilmDatabasePage: React.FC = () => {
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
                         <img
-                          src={rev.userAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=100&q=80'}
-                          alt={rev.userName}
+                          src={authorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=100&q=80'}
+                          alt={authorName}
                           className="w-10 h-10 rounded-xl object-cover ring-2 ring-white/10"
                         />
                         <div>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-sm text-white">{rev.userName}</span>
-                            {rev.userRole && (
-                              <RoleBadge role={rev.userRole} size="xs" />
+                            <span className="font-bold text-sm text-white">{authorName}</span>
+                            {authorRole && (
+                              <RoleBadge role={authorRole} size="xs" />
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400" title={formatFullDateTime(rev.createdAt)}>{formatRelativeTime(rev.createdAt)}</div>

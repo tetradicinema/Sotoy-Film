@@ -3,6 +3,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useApp } from '../context/AppContext';
 import { UserRole } from '../types';
+import { isPublicProfile } from '../utils/authFlow';
 
 export interface DynamicAuthor {
   id: string;
@@ -40,6 +41,16 @@ const inFlightRequests = new Map<string, Promise<DynamicAuthor | null>>();
 // Module-level cache of authorIds already looked up (including ones that returned null = "does not exist")
 // Ensures missing author costs at most one getDoc per session instead of one per card mount
 const authorLookupCache = new Map<string, DynamicAuthor | null>();
+
+/** Embedded article data is only reusable when it cannot expose a pending profile. */
+const canUseEmbeddedAuthor = (data?: any): boolean =>
+  Boolean(
+    data &&
+      isPublicProfile(data) &&
+      typeof data.name === 'string' &&
+      data.name.trim() &&
+      !(typeof data.handle === 'string' && data.handle.startsWith('@pending_'))
+  );
 
 export function useDynamicArticleAuthor(authorId?: string, initialData?: any): DynamicAuthor {
   const { userProfilesCache, cacheUserProfile, allUsers, publishedArticles } = useApp();
@@ -114,7 +125,7 @@ export function useDynamicArticleAuthor(authorId?: string, initialData?: any): D
         loading: false,
       };
     }
-    if (initialData?.name && !initialData.name.includes('Dinda') && !initialData.name.includes('Chief Admin')) {
+    if (canUseEmbeddedAuthor(initialData) && !initialData.name.includes('Dinda') && !initialData.name.includes('Chief Admin')) {
       return {
         id: authorId,
         name: initialData.name,
@@ -195,7 +206,7 @@ export function useDynamicArticleAuthor(authorId?: string, initialData?: any): D
 
     // 3. Use the author data embedded in the article when it already has the
     //    fields we need, avoiding a redundant users/{id} getDoc.
-    const embeddedName = typeof initialData?.name === 'string' ? initialData.name : '';
+    const embeddedName = canUseEmbeddedAuthor(initialData) ? initialData.name.trim() : '';
     const embeddedAvatar =
       initialData?.avatar || initialData?.avatarURL || initialData?.photoURL || '';
     const hasEmbeddedIdentity = Boolean(
@@ -233,6 +244,7 @@ export function useDynamicArticleAuthor(authorId?: string, initialData?: any): D
           const snapshot = await getDoc(userDocRef);
           if (snapshot.exists()) {
             const u = snapshot.data();
+            if (!isPublicProfile(u)) return null;
             const profileData: DynamicAuthor = {
               id: snapshot.id,
               name: u.name || u.displayName || 'Tim Redaksi',

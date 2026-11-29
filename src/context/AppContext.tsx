@@ -57,6 +57,15 @@ import {
   INITIAL_RATINGS,
 } from '../data/mockData';
 import { computeFilmAggregate } from '../utils/filmRatings';
+import { UNAVAILABLE_AUTHOR } from '../utils/resolveAuthor';
+import {
+  AuthMode,
+  clearGoogleAuthMode,
+  decideGoogleAuthAction,
+  isPublicProfile,
+  readGoogleAuthMode,
+  writeGoogleAuthMode,
+} from '../utils/authFlow';
 
 export const INITIAL_AUDIT_LOGS: AuditLog[] = [
   {
@@ -161,7 +170,8 @@ import {
   getRedirectResult,
   browserPopupRedirectResolver,
   sendEmailVerification,
-  deleteUser
+  deleteUser,
+  getAdditionalUserInfo
 } from 'firebase/auth';
 import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
 import { fetchTmdbDetails, mapTmdbDetailsToFilm, TmdbSearchResultItem, findExistingFilmByTmdb } from '../utils/tmdbHelper';
@@ -284,6 +294,8 @@ interface AppContextType {
   refreshEmailVerification: () => Promise<boolean>;
   loginModalOpen: boolean;
   setLoginModalOpen: (open: boolean) => void;
+  authModalMode: AuthMode;
+  setAuthModalMode: (mode: AuthMode) => void;
   isComposeBuzzOpen: boolean;
   setIsComposeBuzzOpen: (open: boolean) => void;
   cookieSettingsOpen: boolean;
@@ -291,7 +303,7 @@ interface AppContextType {
   logout: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<boolean>;
   signUpWithEmail: (email: string, password: string, name: string, handle: string) => Promise<boolean>;
-  signInWithGoogle: () => Promise<boolean>;
+  signInWithGoogle: (mode?: AuthMode) => Promise<boolean>;
   getLastAuthErrorCode: () => string | null;
   clearAuthError: () => void;
   articles: Article[];
@@ -405,6 +417,8 @@ interface AppContextType {
   followingIds: string[];
   followersIds: string[];
   allUsers: User[];
+  /** Unfiltered profiles for admin screens only. */
+  allUsersIncludingNonPublic: User[];
   usersById: Map<string, User>;
   refreshAllUsers: (opts?: { force?: boolean }) => Promise<void>;
   toggleFollowUser: (userId: string) => void;
@@ -765,6 +779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuthStatus(loggedIn ? 'authenticated' : 'guest');
   }, []);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthMode>('login');
   const [onboardingError, setOnboardingError] = useState<'handle_taken' | 'save_failed' | null>(null);
   const [isComposeBuzzOpen, setIsComposeBuzzOpen] = useState(false);
   const [cookieSettingsOpen, setCookieSettingsOpen] = useState(false);
@@ -2187,8 +2202,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isAdmin, currentUser, homepageSectionsConfig, showToast]);
 
-  // Merge private emails onto users for admin viewer, and currentUser's auth email for currentUser
-  const resolvedAllUsers = useMemo(() => {
+  // Merge private emails onto users for admin viewer, and currentUser's auth email for currentUser.
+  // Keep the unfiltered list for admin screens; public consumers get the
+  // centrally filtered list so pending-onboarding profiles never leak.
+  const resolvedAllUsersIncludingNonPublic = useMemo(() => {
     return allUsers.map(user => {
       const privateEmail = adminUserEmails[user.id];
       const email = (currentUser?.id === user.id ? currentUser.email : null) || privateEmail || user.email || '';
@@ -2199,13 +2216,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [allUsers, adminUserEmails, currentUser?.id, currentUser?.email]);
 
+  const resolvedAllUsers = useMemo(
+    () => resolvedAllUsersIncludingNonPublic.filter(
+      user => user.id === currentUser?.id || isPublicProfile(user)
+    ),
+    [resolvedAllUsersIncludingNonPublic, currentUser?.id]
+  );
+
   const viewedUser = (viewedUserId ? resolvedAllUsers.find(u => u.id === viewedUserId) : null) || currentUser;
 
+  // Non-admins get the same public filter here. Non-public entries are kept as
+  // masked placeholders so resolveAuthor can still recognize them and return
+  // the shared unavailable-author display instead of a raw pending handle.
+  // Admins keep the unfiltered map for moderation/user screens.
   const usersById = useMemo(() => {
     const map = new Map<string, User>();
-    resolvedAllUsers.forEach(u => map.set(u.id, u));
+    resolvedAllUsersIncludingNonPublic.forEach(user => {
+      const isVisibleToViewer = isAdmin || user.id === currentUser?.id || isPublicProfile(user);
+      map.set(
+        user.id,
+        isVisibleToViewer
+          ? user
+          : {
+              id: user.id,
+              name: UNAVAILABLE_AUTHOR.name,
+              handle: UNAVAILABLE_AUTHOR.handle,
+              avatar: UNAVAILABLE_AUTHOR.avatar,
+              role: UNAVAILABLE_AUTHOR.role,
+              roleTitle: 'Warga Sotoy',
+              bio: '',
+              totalReviews: 0,
+              totalBuzz: 0,
+              hasFinishedOnboarding: false,
+            }
+      );
+    });
     return map;
-  }, [resolvedAllUsers]);
+  }, [resolvedAllUsersIncludingNonPublic, currentUser?.id, isAdmin]);
+
+  const publicUserProfilesCache = useMemo(() => {
+    const cache: Record<string, any> = {};
+    Object.entries(userProfilesCache).forEach(([id, profile]) => {
+      if (id === currentUser?.id || profile?.id === currentUser?.id || isPublicProfile(profile)) {
+        cache[id] = profile;
+      }
+    });
+    return cache;
+  }, [userProfilesCache, currentUser?.id]);
 
   // Dynamically resolve article author profiles directly from Firestore users collection
   const resolvedArticles = useMemo(() => {
@@ -2240,7 +2297,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
       };
     });
-  }, [articles, allUsers]);
+  }, [articles, resolvedAllUsers]);
 
   // Compute public articles excluding drafts and unreleased scheduled articles
   const publishedArticles = useMemo(() => {
@@ -2365,6 +2422,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const lastAuthErrorCodeRef = useRef<string | null>(null);
   const isSigningUpRef = useRef<boolean>(false);
+  // Initialized from storage so a redirect result cannot race the auth listener.
+  const isGoogleAuthInProgressRef = useRef<boolean>(readGoogleAuthMode() !== null);
 
   const getLastAuthErrorCode = useCallback(() => lastAuthErrorCodeRef.current, []);
   const clearAuthError = useCallback(() => {
@@ -2484,8 +2543,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Initialize Firebase Auth & Real User profile sync
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
-      // If email sign-up is currently in flight, skip listener execution so signUpWithEmail wins
-      if (isSigningUpRef.current) {
+      // Email sign-up and Google auth own their user-doc writes. The listener
+      // must not race either flow or auto-create a Google account.
+      if (isSigningUpRef.current || isGoogleAuthInProgressRef.current) {
         return;
       }
       if (fbUser && !fbUser.isAnonymous) {
@@ -2493,11 +2553,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const uid = fbUser.uid;
         const userDocRef = doc(db, 'users', uid);
         try {
-          if (isSigningUpRef.current) {
+          if (isSigningUpRef.current || isGoogleAuthInProgressRef.current) {
             return;
           }
           const userSnap = await getDoc(userDocRef);
-          if (isSigningUpRef.current) {
+          if (isSigningUpRef.current || isGoogleAuthInProgressRef.current) {
             return;
           }
           if (userSnap.exists()) {
@@ -2563,25 +2623,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               setCurrentView('onboarding');
             }
           } else {
-            // First time user registration - skip if email sign-up is currently creating the profile
-            if (isSigningUpRef.current) {
+            // Legacy repair only. Allowlisted admin/writer UIDs may predate the
+            // registration flow and still lack a users/{uid} document. Ordinary
+            // Google users are never created here: handleGoogleUserAuth owns the
+            // login-vs-register decision for them.
+            if (isSigningUpRef.current || isGoogleAuthInProgressRef.current) {
               return;
             }
             const isAdminRole = isUserAdmin(null, uid, fbUser.email || undefined, fbUser.emailVerified);
             const isWriterRole = !isAdminRole && isUserWriter(null, uid);
-            const isCriticRole = !isAdminRole && !isWriterRole && isUserCritic(null, uid);
-            
-            const role: UserRole = isAdminRole ? 'admin' : (isWriterRole ? 'penulis_sotoy' : (isCriticRole ? 'si_paling_sotoy' : 'warga_sotoy'));
-            const roleTitle = isAdminRole 
-              ? 'Head Admin & Lead Editor' 
-              : (isWriterRole 
-                ? 'Penulis Sotoy (Jurnalis Film & Pop-Culture)' 
-                : (isCriticRole ? 'Si Paling Sotoy (Kritikus Film)' : 'Warga Sotoy (Penonton Santai)'));
-            const bio = isAdminRole 
-              ? 'Menjaga ketertiban obrolan sotoy seantero jagat perfilman.' 
-              : (isWriterRole 
-                ? 'Menulis kabar terbaru, ulasan mendalam, dan kurasi film di Sotoy Film.' 
-                : (isCriticRole ? 'Kritikus film kawakan yang hobinya menilai setiap pixel di layar.' : 'Cinephile baru mendarat di Sotoy Film!'));
+            if (!isAdminRole && !isWriterRole) {
+              return;
+            }
+
+            const role: UserRole = isAdminRole ? 'admin' : 'penulis_sotoy';
+            const roleTitle = isAdminRole
+              ? 'Head Admin & Lead Editor'
+              : 'Penulis Sotoy (Jurnalis Film & Pop-Culture)';
+            const bio = isAdminRole
+              ? 'Menjaga ketertiban obrolan sotoy seantero jagat perfilman.'
+              : 'Menulis kabar terbaru, ulasan mendalam, dan kurasi film di Sotoy Film.';
 
             const baseSeed = fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'user_' + uid.slice(0, 4));
             const uniqueDefaultHandle = await generateUniqueHandle(baseSeed, uid);
@@ -2597,9 +2658,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
               const defaultUser: User = {
                 id: uid,
-                name: fbUser.displayName || (isAdminRole ? 'Admin Utama' : isWriterRole ? 'Penulis Sotoy' : isCriticRole ? 'Si Paling Sotoy' : 'Warga Baru'),
+                name: fbUser.displayName || (isAdminRole ? 'Admin Utama' : 'Penulis Sotoy'),
                 handle: candidateHandle,
-                avatar: fbUser.photoURL || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
+                avatar: fbUser.photoURL || GUEST_USER.avatar,
                 role,
                 roleTitle,
                 bio,
@@ -2621,7 +2682,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 if (e?.message === 'HANDLE_TAKEN') {
                   continue;
                 }
-                console.warn('[Auth] claimHandleAndCreateUser error during registration:', e);
+                console.warn('[Auth] legacy auto-create failed:', e);
                 break;
               }
             }
@@ -4303,61 +4364,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Shared Google auth completion handler for both popup and redirect paths
-  const handleGoogleUserAuth = async (fbUser: any): Promise<boolean> => {
+  const handleGoogleUserAuth = async (
+    fbUser: any,
+    mode: AuthMode = readGoogleAuthMode() ?? 'login',
+    isNewAuthUser = false
+  ): Promise<boolean> => {
     if (!fbUser) return false;
     try {
-      refreshAllUsers();
       const uid = fbUser.uid;
       const userDocRef = doc(db, 'users', uid);
       const userSnap = await getDoc(userDocRef);
-      
-      if (userSnap.exists()) {
-        const existingData = userSnap.data() as User;
-        if (fbUser.email) {
-          try {
-            await setDoc(doc(db, 'userPrivate', uid), {
-              email: fbUser.email,
-              updatedAt: new Date().toISOString(),
-            }, { merge: true });
-          } catch (e) {}
-        }
-        setCurrentUser({ ...existingData, email: fbUser.email || '' });
-        // Following/followers are populated via Firestore 'follows' listener
+      const decision = decideGoogleAuthAction({
+        mode,
+        userDocExists: userSnap.exists(),
+        hasFinishedOnboarding: userSnap.exists()
+          ? (userSnap.data() as User).hasFinishedOnboarding
+          : undefined,
+        isNewAuthUser,
+      });
 
-        if (existingData.hasFinishedOnboarding === false) {
-          setCurrentView('onboarding');
+      if (decision.action === 'reject') {
+        try {
+          const authUser = auth.currentUser?.uid === uid ? auth.currentUser : null;
+          if (decision.deleteAuthUser && authUser) {
+            try {
+              await deleteUser(authUser);
+            } catch (deleteErr) {
+              console.warn('[Auth] Could not delete unregistered Google Auth user:', deleteErr);
+              await signOut(auth);
+            }
+          } else {
+            await signOut(auth);
+          }
+        } catch (cleanupErr) {
+          console.warn('[Auth] Failed to clean up unregistered Google session:', cleanupErr);
         }
+        showToast('Akun belum terdaftar. Silakan daftar terlebih dahulu.', 'error');
+        setIsLoggedIn(false);
+        setCurrentUser(GUEST_USER);
+        setAuthModalMode('register');
+        setLoginModalOpen(true);
+        return false;
+      }
+
+      refreshAllUsers();
+      let resolvedUser: User;
+      if (decision.action === 'login') {
+        resolvedUser = userSnap.data() as User;
       } else {
-        // First-time signup with Google! Clean, fresh new account
-        const isAdminRole = isUserAdmin(null, uid, fbUser.email || undefined, fbUser.emailVerified);
-        const isWriterRole = !isAdminRole && isUserWriter(null, uid);
-        const isCriticRole = !isAdminRole && !isWriterRole && isUserCritic(null, uid);
-        
-        let success = false;
-        let newUser: User | null = null;
-        let attempts = 0;
-        while (!success && attempts < 5) {
-          attempts++;
-          const baseSeed = fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'user_' + uid.slice(0, 4));
-          const cleanHandle = await generateUniqueHandle(baseSeed, uid);
-          const hId = cleanHandle.replace(/^@/, '');
-
-          newUser = {
+        // Firestore rules require a valid handle on create. Reserve a pending
+        // handle that is NOT derived from the Google profile; onboarding swaps
+        // it for the user's own choice and leaves the visible fields blank.
+        let created = false;
+        let pendingUser: User | null = null;
+        for (let attempt = 0; attempt < 5 && !created; attempt++) {
+          const pendingHandle = await generateUniqueHandle(`pending_${uid.slice(0, 8)}`, uid);
+          pendingUser = {
             id: uid,
-            name: fbUser.displayName || (isAdminRole ? 'Admin Utama' : isWriterRole ? 'Penulis Sotoy' : isCriticRole ? 'Si Paling Sotoy' : 'Warga Baru'),
-            handle: cleanHandle,
-            avatar: fbUser.photoURL || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
-            role: isAdminRole ? 'admin' : (isWriterRole ? 'penulis_sotoy' : (isCriticRole ? 'si_paling_sotoy' : 'warga_sotoy')),
-            roleTitle: isAdminRole 
-              ? 'Head Admin & Lead Editor' 
-              : (isWriterRole 
-                ? 'Penulis Sotoy (Jurnalis Film & Pop-Culture)' 
-                : (isCriticRole ? 'Si Paling Sotoy (Kritikus Film)' : 'Warga Sotoy (Penonton Santai)')),
-            bio: isAdminRole 
-              ? 'Menjaga ketertiban obrolan sotoy seantero jagat perfilman.' 
-              : (isWriterRole 
-                ? 'Menulis kabar terbaru, ulasan mendalam, dan kurasi film di Sotoy Film.' 
-                : (isCriticRole ? 'Kritikus film kawakan yang hobinya menilai setiap pixel di layar.' : 'Cinephile baru mendarat di Sotoy Film!')),
+            name: '',
+            handle: pendingHandle,
+            avatar: GUEST_USER.avatar,
+            role: 'warga_sotoy',
+            roleTitle: 'Warga Sotoy (Penonton Santai)',
+            bio: 'Cinephile baru mendarat di Sotoy Film!',
             createdAt: new Date().toISOString(),
             totalReviews: 0,
             totalBuzz: 0,
@@ -4367,34 +4436,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             followingCount: 0,
             hasFinishedOnboarding: false,
           };
-
+          const { email: _unused, ...publicUserPayload } = pendingUser;
           try {
-            const { email: _unused, ...publicUserPayload } = newUser!;
-            await claimHandleAndCreateUser(uid, publicUserPayload, cleanHandle);
-            success = true;
-          } catch (e) {
-            // retry loop
+            await claimHandleAndCreateUser(uid, publicUserPayload, pendingHandle);
+            created = true;
+          } catch (e: any) {
+            if (e?.message !== 'HANDLE_TAKEN') {
+              console.warn('[Auth] Google register user-doc create failed:', e);
+              break;
+            }
           }
         }
-
-        if (!success) {
-          showToast('Gagal menghasilkan handle unik untuk Google login, coba lagi.');
+        if (!created || !pendingUser) {
+          showToast('Gagal menyiapkan akun Google untuk onboarding. Silakan coba lagi.', 'error');
           return false;
         }
+        resolvedUser = pendingUser;
+      }
 
-        if (fbUser.email) {
-          try {
-            await setDoc(doc(db, 'userPrivate', uid), {
-              email: fbUser.email,
-              updatedAt: new Date().toISOString(),
-            }, { merge: true });
-          } catch (e) {}
-        }
-        setCurrentUser({ ...newUser!, email: fbUser.email || '' });
-        setFollowingIds([]);
-        setFollowersIds([]);
-        setWatchlist([]);
-        setSavedArticles([]);
+      if (fbUser.email) {
+        try {
+          await setDoc(doc(db, 'userPrivate', uid), {
+            email: fbUser.email,
+            updatedAt: new Date().toISOString(),
+          }, { merge: true });
+        } catch (e) {}
+      }
+      setCurrentUser({ ...resolvedUser, email: fbUser.email || '' });
+      // Following/followers are populated via Firestore 'follows' listener
+      setFollowingIds([]);
+      setFollowersIds([]);
+      setWatchlist([]);
+      setSavedArticles([]);
+
+      if (decision.action === 'create_for_onboarding' ||
+          (decision.action === 'login' && decision.forceOnboarding)) {
         setCurrentView('onboarding');
       }
       setIsLoggedIn(true);
@@ -4441,24 +4517,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const isIosStandalone =
       'standalone' in window.navigator && (window.navigator as any).standalone === true;
-    if (!isIosStandalone && !hasAuthRedirectPending()) return;
+    const persistedMode = readGoogleAuthMode();
+    if (!isIosStandalone && !hasAuthRedirectPending()) {
+      isGoogleAuthInProgressRef.current = false;
+      clearGoogleAuthMode();
+      return;
+    }
 
     getRedirectResult(auth, browserPopupRedirectResolver)
       .then(async (result) => {
         if (result?.user) {
           console.log('[Auth] getRedirectResult returned authenticated user:', result.user.uid);
-          await handleGoogleUserAuth(result.user);
+          await handleGoogleUserAuth(
+            result.user,
+            persistedMode ?? 'login',
+            getAdditionalUserInfo(result)?.isNewUser === true
+          );
         }
       })
       .catch((err) => {
         console.error('[Auth] Redirect sign-in result error:', err);
       })
       .finally(() => {
+        isGoogleAuthInProgressRef.current = false;
+        clearGoogleAuthMode();
         setAuthRedirectPending(false);
       });
   }, []);
 
-  const signInWithGoogle = async (): Promise<boolean> => {
+  const signInWithGoogle = async (mode: AuthMode = 'login'): Promise<boolean> => {
+    let redirectStarted = false;
+    isGoogleAuthInProgressRef.current = true;
+    // Must happen before a redirect: the result page remounts with fresh refs.
+    writeGoogleAuthMode(mode);
     try {
       showToast('Menghubungkan ke Google...');
       const provider = new GoogleAuthProvider();
@@ -4468,12 +4559,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (isIosStandalone) {
         setAuthRedirectPending(true);
         await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+        redirectStarted = true;
         return true;
       }
 
       const userCredential = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
       if (userCredential.user) {
-        return await handleGoogleUserAuth(userCredential.user);
+        return await handleGoogleUserAuth(
+          userCredential.user,
+          mode,
+          getAdditionalUserInfo(userCredential)?.isNewUser === true
+        );
       }
       return false;
     } catch (err: any) {
@@ -4486,6 +4582,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       showToast(errMsg);
       return false;
+    } finally {
+      if (!redirectStarted) {
+        isGoogleAuthInProgressRef.current = false;
+        clearGoogleAuthMode();
+      }
     }
   };
 
@@ -7423,6 +7524,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshEmailVerification,
         loginModalOpen,
         setLoginModalOpen,
+        authModalMode,
+        setAuthModalMode,
         isComposeBuzzOpen,
         setIsComposeBuzzOpen,
         cookieSettingsOpen,
@@ -7518,6 +7621,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         followingIds,
         followersIds,
         allUsers: resolvedAllUsers,
+        allUsersIncludingNonPublic: resolvedAllUsersIncludingNonPublic,
         usersById,
         refreshAllUsers,
         toggleFollowUser,
@@ -7601,7 +7705,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hasMoreFiles,
         fetchAdminCriticSubmissions,
         hasMoreCriticSubmissions,
-        userProfilesCache,
+        userProfilesCache: publicUserProfilesCache,
         cacheUserProfile,
         likedReviewIds,
         syncLikedReviews,

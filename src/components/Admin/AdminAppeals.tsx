@@ -28,7 +28,7 @@ export const AdminAppeals: React.FC = () => {
     appeals, 
     resolveAccountAppeal, 
     deleteAccountAppeal,
-    allUsers,
+    allUsersIncludingNonPublic: allUsers,
     showToast,
     navigateTo,
     fetchAdminAppeals,

@@ -358,7 +358,6 @@ export const CommunityFeedPage: React.FC = () => {
       if (post.repostedByUsers) {
         Object.entries(post.repostedByUsers).forEach(([reposterId, repostTimestamp]) => {
           const reposterUser =
-            usersById?.get(reposterId) ||
             allUsers.find(u => u.id === reposterId) ||
             (currentUser?.id === reposterId ? currentUser : null);
 

@@ -58,6 +58,7 @@ import { fetchFullTmdbCredits } from '../../utils/tmdbHelper';
 import { tmdbMediaType, isPlaceholderWhereToWatch } from '../../utils/tmdbSync';
 import { countReviewAudiences } from '../../utils/shareCardText';
 import { resolveFilmDisplayScore } from '../../utils/filmRatings';
+import { resolveAuthor, UNAVAILABLE_AUTHOR } from '../../utils/resolveAuthor';
 
 const RelatedArticleAuthorBadge: React.FC<{ authorId?: string; defaultAuthor?: any }> = ({ authorId, defaultAuthor }) => {
   const author = useDynamicArticleAuthor(authorId, defaultAuthor);
@@ -115,6 +116,7 @@ export const FilmDetailPage: React.FC = () => {
     syncLikedReviews,
     currentUser,
     isLoadingFilms,
+    usersById,
   } = useApp();
 
   const [ratingModalOpen, setRatingModalOpen] = useState(false);
@@ -235,14 +237,31 @@ export const FilmDetailPage: React.FC = () => {
     return loadedFilmRatings.length > 0 ? loadedFilmRatings : contextFiltered;
   }, [ratings, loadedFilmRatings, film?.id]);
 
-  const criticsReviews = filmReviews.filter(r => r.userRole === 'si_paling_sotoy');
-  const communityReviews = filmReviews.filter(r => r.userRole !== 'si_paling_sotoy');
+  // Resolve embedded reviewer identities once so both the visible reviews and
+  // the SEO schema use the same anonymous/deleted-user fallback.
+  const resolvedFilmReviews = useMemo(() => {
+    return filmReviews.map(r => {
+      const author = resolveAuthor(
+        { id: r.userId, name: r.userName, avatar: r.userAvatar, role: r.userRole },
+        usersById
+      );
+      return {
+        ...r,
+        userName: author?.name || UNAVAILABLE_AUTHOR.name,
+        userAvatar: author?.avatar || UNAVAILABLE_AUTHOR.avatar,
+        userRole: (author?.role as typeof r.userRole) || UNAVAILABLE_AUTHOR.role,
+      };
+    });
+  }, [filmReviews, usersById]);
+
+  const criticsReviews = resolvedFilmReviews.filter(r => r.userRole === 'si_paling_sotoy');
+  const communityReviews = resolvedFilmReviews.filter(r => r.userRole !== 'si_paling_sotoy');
   const displayedReviews =
     reviewFilter === 'critics'
       ? criticsReviews
       : reviewFilter === 'community'
       ? communityReviews
-      : filmReviews;
+      : resolvedFilmReviews;
 
   const reviewIdsKey = displayedReviews.map(r => r.id).join(',');
 
@@ -480,7 +499,7 @@ export const FilmDetailPage: React.FC = () => {
   const breadcrumbSchema = generateBreadcrumbSchema(toSchemaItems(breadcrumbItems));
 
   const movieSchema = createMovieSchemaFromFilm(film, {
-    reviews: filmReviews.slice(0, 5).map(r => ({
+    reviews: resolvedFilmReviews.slice(0, 5).map(r => ({
       userName: r.userName,
       reviewText: r.reviewText,
       score: r.score,
@@ -1237,7 +1256,11 @@ crew.name
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {displayedReviews.map(rev => (
+                  {displayedReviews.map(rev => {
+                    const authorName = rev.userName || UNAVAILABLE_AUTHOR.name;
+                    const authorAvatar = rev.userAvatar || UNAVAILABLE_AUTHOR.avatar;
+                    const authorRole = rev.userRole || UNAVAILABLE_AUTHOR.role;
+                    return (
                     <div
                       key={rev.id}
                       className="bg-[#171717] border border-white/10 rounded-2xl p-5 space-y-3"
@@ -1245,15 +1268,15 @@ crew.name
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <img
-                            src={rev.userAvatar || DEFAULT_AVATAR}
-                            alt={rev.userName}
+                            src={authorAvatar || DEFAULT_AVATAR}
+                            alt={authorName}
                             className="w-10 h-10 rounded-xl object-cover"
                           />
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className={`font-bold text-sm text-white group-hover:${getRoleBadgeStyle(rev.userRole || 'warga_sotoy').text} transition-colors`}>{rev.userName}</span>
-                              {rev.userRole && (
-                                <RoleBadge role={rev.userRole} size="xs" />
+                              <span className={`font-bold text-sm text-white group-hover:${getRoleBadgeStyle(authorRole || 'warga_sotoy').text} transition-colors`}>{authorName}</span>
+                              {authorRole && (
+                                <RoleBadge role={authorRole} size="xs" />
                               )}
                             </div>
                             <span className="text-[11px] text-slate-400" title={formatFullDateTime(rev.createdAt)}>{formatRelativeTime(rev.createdAt)}</span>
@@ -1303,7 +1326,7 @@ crew.name
                           id={`detail-share-review-${rev.id}-btn`}
                           onClick={() => {
                             openShareModal({
-                              title: `Rating ${film.title} - ${rev.score.toFixed(1)}/10.0 oleh ${rev.userName}`,
+                              title: `Rating ${film.title} - ${rev.score.toFixed(1)}/10.0 oleh ${authorName}`,
                               text: rev.reviewText,
                               headline: rev.headline,
                               url: window.location.href,
@@ -1316,9 +1339,9 @@ crew.name
                               filmGenres: film.genres,
                               filmDirector: film.director,
                               rating: rev.score,
-                              reviewerName: rev.userName,
-                              reviewerAvatar: rev.userAvatar,
-                              reviewerRole: rev.userRole ? getRoleBadgeStyle(rev.userRole).fullTitle : 'Warga Sotoy (Penonton Santai)',
+                              reviewerName: authorName,
+                              reviewerAvatar: authorAvatar,
+                              reviewerRole: authorRole ? getRoleBadgeStyle(authorRole).fullTitle : 'Warga Sotoy (Penonton Santai)',
                               meta: `${film.title} (${film.year}) • Skor: ${rev.score.toFixed(1)}/10.0`,
                             });
                           }}
@@ -1330,7 +1353,8 @@ crew.name
                         </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

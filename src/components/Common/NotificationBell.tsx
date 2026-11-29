@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NotificationItem, NotificationType, User } from '../../types';
-import { resolveAuthor } from '../../utils/resolveAuthor';
+import { resolveAuthor, UNAVAILABLE_AUTHOR } from '../../utils/resolveAuthor';
 
 interface NotificationBellProps {
   mode?: 'global' | 'writer' | 'critic';
@@ -34,10 +34,18 @@ const resolveSenderInfo = (item: NotificationItem, usersById: Map<string, User> 
     ? allUsers.find(u => u.id === item.sender.id)
     : undefined;
 
-  // 2. Resolve live data first, then fall back to stored item.sender, and finally to safe defaults
-  const name = resolved?.name || liveUser?.name || item.sender?.name || 'Pengguna';
-  const avatar = resolved?.avatar || liveUser?.avatar || item.sender?.avatar || DEFAULT_AVATAR;
-  const handle = resolved?.handle || liveUser?.handle || item.sender?.handle || '';
+  // 2. Never fall back to raw stored sender data for unresolved non-system
+  //    senders; it may be a pending handle or an empty name.
+  const isSystemSender =
+    item.type === 'account_status' ||
+    item.sender?.id === 'system' ||
+    item.sender?.id === 'system-admin' ||
+    item.sender?.id === 'system-redaksi';
+  const hasResolvedIdentity = Boolean(resolved && resolved !== item.sender);
+  const useUnavailable = !isSystemSender && !hasResolvedIdentity && !liveUser;
+  const name = useUnavailable ? UNAVAILABLE_AUTHOR.name : resolved?.name || liveUser?.name || item.sender?.name || 'Pengguna';
+  const avatar = useUnavailable ? UNAVAILABLE_AUTHOR.avatar : resolved?.avatar || liveUser?.avatar || item.sender?.avatar || DEFAULT_AVATAR;
+  const handle = useUnavailable ? UNAVAILABLE_AUTHOR.handle : resolved?.handle || liveUser?.handle || item.sender?.handle || '';
 
   return { name, avatar, handle };
 };
