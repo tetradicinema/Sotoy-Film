@@ -16,6 +16,7 @@
     "test:article-slug": "node --import tsx scripts/test-article-slug.ts",
     "test:entity-paths": "node --import tsx scripts/test-entity-paths.ts",
     "test:breadcrumbs": "node --import tsx scripts/test-breadcrumbs.ts",
+    "test:profile-editorial": "node --import tsx scripts/test-profile-editorial.ts",
     "test:smart-link-ssr": "node --import tsx scripts/test-smart-link-ssr.tsx",
     "test:iso-date": "node --import tsx scripts/test-iso-date.ts",
     "test:seo-prefetch": "node --import tsx scripts/test-seo-prefetch.ts",

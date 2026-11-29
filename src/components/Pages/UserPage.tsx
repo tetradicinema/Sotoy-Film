@@ -3,7 +3,7 @@ import { LinkifiedText } from '../Common/LinkifiedText';
 import { useParams } from 'react-router-dom';
 import { doc, getDoc, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../../lib/firebase';
-import { isArticleUnpublished, splitProfileArticles, getDefaultEditorialSubTab, EditorialSubTab } from '../../utils/articleHelpers';
+import { getProfileArticlesByUid, shouldShowProfileEditorialTab, splitProfileArticles, getDefaultEditorialSubTab, EditorialSubTab } from '../../utils/articleHelpers';
 import { buildCollectionShareData } from '../../utils/collectionHelpers';
 import { useSavedCollections } from '../../hooks/useCollectionSocial';
 import { useSavedBuzz } from '../../hooks/useSavedBuzz';
@@ -485,12 +485,10 @@ export const UserPage: React.FC = () => {
     );
   }, [isOwnProfile, ratings, targetUserRatings, targetUser.id, targetUser.name]);
   const isOwnerOrAdmin = isOwnProfile || isAdmin;
-  const myArticles = useMemo(() => articles.filter(a => {
-    const isAuthorMatch = (a.authorId && a.authorId === targetUser.id) || a.author?.id === targetUser.id || a.author?.name === targetUser.name;
-    if (!isAuthorMatch) return false;
-    if (isOwnerOrAdmin) return true;
-    return !isArticleUnpublished(a);
-  }), [articles, targetUser.id, targetUser.name, isOwnerOrAdmin]);
+  const myArticles = useMemo(
+    () => getProfileArticlesByUid(articles, targetUser.id, isOwnerOrAdmin),
+    [articles, targetUser.id, isOwnerOrAdmin]
+  );
   const articleGroups = useMemo(
     () => splitProfileArticles(myArticles, { isOwnerOrAdmin }),
     [myArticles, isOwnerOrAdmin]
@@ -658,7 +656,11 @@ export const UserPage: React.FC = () => {
   };
 
   // Determine visibility for conditional tabs (Articles & Admin Dashboard)
-  const showArticlesTab = Boolean(targetUser.role === 'penulis_sotoy' || targetUser.role === 'admin' || isWriter || isAdmin || myArticles.length > 0);
+  const showArticlesTab = shouldShowProfileEditorialTab({
+    targetRole: targetUser.role,
+    isOwnProfile,
+    viewerCanManageEditorial: isWriter || isAdmin,
+  });
   const showAdminTab = isOwnProfile && Boolean(currentUser.role === 'admin' || currentUser.id === 'CsG2CY2TaIZmG7yuPfzAxmRYrlY2' || (currentUser.email === 'eksposurmedia@gmail.com' && auth.currentUser?.emailVerified) || isAdmin);
 
   // Compute stats for the target user

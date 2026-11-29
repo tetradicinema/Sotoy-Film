@@ -14,9 +14,78 @@ export function isArticleUnpublished(a: { status?: string; scheduledAt?: string 
   return false;
 }
 
-export interface ProfileArticleLike {
+export interface ArticleAuthorLike {
+  authorId?: unknown;
+  author?: unknown;
+}
+
+export interface ProfileArticleLike extends ArticleAuthorLike {
   status?: string;
   scheduledAt?: string;
+}
+
+const asString = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+};
+
+const embeddedAuthor = (article: ArticleAuthorLike | null | undefined): Record<string, unknown> | null => {
+  const author = article?.author;
+  return author && typeof author === 'object' && !Array.isArray(author)
+    ? (author as Record<string, unknown>)
+    : null;
+};
+
+/**
+ * Reads the author's user uid from an article document. Only `authorId` and
+ * `author.id` count: display names are never an identity.
+ */
+export function getArticleAuthorUid(article: ArticleAuthorLike | null | undefined): string | null {
+  return asString(article?.authorId) ?? asString(embeddedAuthor(article)?.id);
+}
+
+/** Reads the embedded display name for reporting; never use it as identity. */
+export function getArticleAuthorName(article: ArticleAuthorLike | null | undefined): string | null {
+  return asString(embeddedAuthor(article)?.name);
+}
+
+/**
+ * Articles shown in a user's Editorial tab. The author must match by uid;
+ * a matching display name is not evidence of ownership.
+ */
+export function getProfileArticlesByUid<T extends ProfileArticleLike>(
+  articles: readonly T[] | null | undefined,
+  uid: string | null | undefined,
+  isOwnerOrAdmin: boolean
+): T[] {
+  const targetUid = uid?.trim();
+  if (!targetUid || !Array.isArray(articles)) return [];
+
+  return articles.filter((article) => {
+    if (getArticleAuthorUid(article) !== targetUid) return false;
+    return isOwnerOrAdmin || !isArticleUnpublished(article);
+  });
+}
+
+export interface ProfileEditorialTabInput {
+  /** Role of the profile being viewed. */
+  targetRole?: unknown;
+  /** Own profile, or a legacy writer/admin account with no explicit role. */
+  isOwnProfile: boolean;
+  /** Current viewer is a writer/admin (hardcoded uid/email fallbacks included). */
+  viewerCanManageEditorial: boolean;
+}
+
+/**
+ * Editorial tab visibility. Warga and critic profiles never get the tab, even
+ * if their display name collides with an article author's name.
+ */
+export function shouldShowProfileEditorialTab(input: ProfileEditorialTabInput): boolean {
+  const role = typeof input.targetRole === 'string' ? input.targetRole : '';
+  if (role === 'warga_sotoy' || role === 'si_paling_sotoy') return false;
+  if (role === 'penulis_sotoy' || role === 'admin') return true;
+  return input.isOwnProfile && input.viewerCanManageEditorial;
 }
 
 export interface SplitProfileArticlesOptions {
