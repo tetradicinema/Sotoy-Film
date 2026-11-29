@@ -35,7 +35,11 @@ const createFilm = (overrides: Partial<FilmItem> = {}): FilmItem => ({
   genres: [],
   skorSotoy: 8.4,
   totalVotes: 10,
-  criticsSkorSotoy: 8.4,
+  // These formatting tests describe a community-only film. Persisted
+  // criticVotes: 0 makes criticsSkorSotoy authoritative base-only data, so a
+  // positive value here is ignored; explicit critic cases set criticVotes > 0.
+  criticsSkorSotoy: 0,
+  criticVotes: 0,
   whereToWatch: [],
   scoreScale: 10,
   ...overrides,
@@ -149,6 +153,30 @@ const runTests = () => {
     getCardRating(createFilm({ totalVotes: Number.NaN })),
     { kind: 'score', text: '8.4' },
     'getCardRating: non-finite votes does not affect the score (createFilm default skorSotoy 8.4)'
+  );
+
+  // ---------------------------------------------------------------------------
+  // getCardRating: shared resolver (critic-only / both sides / base + critic)
+  // ---------------------------------------------------------------------------
+  assertEquals(
+    getCardRating(createFilm({ skorSotoy: 0, totalVotes: 0, criticsSkorSotoy: 8.1, criticVotes: 1 })),
+    { kind: 'score', text: '8.1' },
+    'getCardRating: critic-only film shows the critic score'
+  );
+  assertEquals(
+    getCardRating(createFilm({ skorSotoy: 7.2, totalVotes: 2, criticsSkorSotoy: 9, criticVotes: 2 })),
+    { kind: 'score', text: '8.1' },
+    'getCardRating: film rated by both sides shows the simple mean'
+  );
+  assertEquals(
+    getCardRating(createFilm({ skorSotoy: 4.5, totalVotes: 0, criticsSkorSotoy: 8.1, criticVotes: 1 })),
+    { kind: 'score', text: '8.1' },
+    'getCardRating: critic + legacy base shows the critic score, not a mean with the base'
+  );
+  assertEquals(
+    getCardRating(createFilm({ skorSotoy: 6.2, totalVotes: 3, criticsSkorSotoy: 7, criticVotes: 0 })),
+    { kind: 'score', text: '6.2' },
+    'getCardRating: persisted criticVotes 0 ignores a positive critic base'
   );
 
   // ---------------------------------------------------------------------------

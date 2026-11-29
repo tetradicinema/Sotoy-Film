@@ -5859,6 +5859,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         skorSotoy: aggregate.skorSotoy,
         totalVotes: aggregate.totalVotes,
         criticsSkorSotoy: aggregate.criticsSkorSotoy,
+        criticVotes: aggregate.criticVotes,
         baseSkorSotoy,
         baseCriticsSkorSotoy,
         scoreScale: aggregate.scoreScale,

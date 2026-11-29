@@ -146,3 +146,107 @@ export const computeFilmAggregate = (
     scoreScale: 10,
   };
 };
+
+/** Minimal film-document shape needed by the display resolver. */
+export interface FilmDisplayScoreInput {
+  skorSotoy?: unknown;
+  criticsSkorSotoy?: unknown;
+  totalVotes?: unknown;
+  criticVotes?: unknown;
+  scoreScale?: unknown;
+}
+
+export interface FilmDisplayScore {
+  /** The score to display: side score, mean of both sides, or a legacy base. null = no score. */
+  overall: number | null;
+  /** Critic score in 0..10, or null when absent. */
+  critic: number | null;
+  /** Real community score in 0..10, or null when there are no community votes. */
+  community: number | null;
+  /** Persisted critic vote count, or 1 inferred from a positive score on legacy docs. */
+  criticVotes: number;
+  communityVotes: number;
+  hasScore: boolean;
+}
+
+const positiveCount = (value: unknown): number => {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  return num > 0 ? Math.floor(num) : 0;
+};
+
+/**
+ * Normalizes a stored FILM score to the 10-point display scale.
+ *
+ * Film documents have already had legacy (scoreScale undefined) 5-scale values
+ * doubled by AppContext when loaded into the client, so this mirrors
+ * `normalizeFilmScore`: an explicit non-10 scale is converted, an undefined
+ * scale is treated as 10. It must not re-double the already-normalized value
+ * the way `normalizeRatingScore` does for raw rating documents.
+ */
+const normalizeStoredFilmScore = (value: unknown, scaleValue: unknown): number | null => {
+  const stored = typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN;
+  if (!Number.isFinite(stored)) return null;
+
+  const scale =
+    typeof scaleValue === 'number' && Number.isFinite(scaleValue) && scaleValue > 0
+      ? scaleValue
+      : 10;
+  const normalized = scale === 10 ? stored : (stored / scale) * 10;
+  if (!Number.isFinite(normalized) || normalized <= 0) return null;
+  // Match getCardRating's old behavior: clamp on the way out, round to one
+  // decimal, and keep tiny positive scores (they format as "0.0").
+  return Number(Math.min(10, normalized).toFixed(1));
+};
+
+/**
+ * Single read-side source of truth for film score visibility.
+ *
+ * `skorSotoy`/`totalVotes` are REAL community evidence only when there is at
+ * least one community vote; otherwise `skorSotoy` may just be a stored TMDB or
+ * curator base. A finite persisted `criticVotes` is authoritative: 0 means
+ * `criticsSkorSotoy` is only the critic base, even when positive. Only legacy
+ * documents without `criticVotes` infer a real critic side from a positive
+ * `criticsSkorSotoy`. When both sides exist the displayed score is their
+ * simple mean; one side displays alone; a base-only film keeps its stored
+ * base score. No missing side is ever turned into a fabricated zero.
+ */
+export const resolveFilmDisplayScore = (film: FilmDisplayScoreInput): FilmDisplayScore => {
+  const communityVotes = positiveCount(film.totalVotes);
+  const storedCommunity = normalizeStoredFilmScore(film.skorSotoy, film.scoreScale);
+  const storedCritic = normalizeStoredFilmScore(film.criticsSkorSotoy, film.scoreScale);
+
+  const persistedCriticVotes =
+    typeof film.criticVotes === 'number' && Number.isFinite(film.criticVotes)
+      ? Math.max(0, Math.floor(film.criticVotes))
+      : null;
+
+  const community = communityVotes > 0 ? storedCommunity : null;
+  const critic =
+    persistedCriticVotes === null
+      ? storedCritic
+      : persistedCriticVotes > 0
+        ? storedCritic
+        : null;
+  const criticVotes = persistedCriticVotes ?? (critic !== null ? 1 : 0);
+
+  let overall: number | null = null;
+  if (community !== null && critic !== null) {
+    overall = Math.min(10, Math.max(0, Number(((community + critic) / 2).toFixed(1))));
+  } else if (critic !== null) {
+    overall = critic;
+  } else if (community !== null) {
+    overall = community;
+  } else {
+    // Legacy films with no real votes still show their stored base score.
+    overall = storedCommunity;
+  }
+
+  return {
+    overall,
+    critic,
+    community,
+    criticVotes,
+    communityVotes,
+    hasScore: overall !== null,
+  };
+};

@@ -228,6 +228,7 @@ export interface FilmItem {
   skorSotoy: number; // Average 1.0 - 10.0 (community / non-critic ratings)
   totalVotes: number; // Count of community ratings
   criticsSkorSotoy: number; // Average 1.0 - 10.0 (critic ratings, or the base fallback)
+  criticVotes?: number; // Count of critic rating documents behind criticsSkorSotoy
   // Starting TMDB/curator values (0..10, scale 10). The aggregate recompute
   // restores them whenever a film has no community / critic ratings.
   baseSkorSotoy?: number;

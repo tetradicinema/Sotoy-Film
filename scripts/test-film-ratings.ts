@@ -2,6 +2,7 @@ import {
   normalizeRatingScore,
   normalizeBaseScore,
   computeFilmAggregate,
+  resolveFilmDisplayScore,
   type RatingScoreInput,
   type FilmRatingAggregate,
 } from '../src/utils/filmRatings';
@@ -43,6 +44,14 @@ const agg = (
   criticVotes,
   scoreScale: 10,
 });
+
+const display = (
+  overall: number | null,
+  critic: number | null,
+  community: number | null,
+  criticVotes: number,
+  communityVotes: number
+) => ({ overall, critic, community, criticVotes, communityVotes, hasScore: overall !== null });
 
 const runTests = () => {
   console.log('Running Film Ratings Aggregate Tests...\n');
@@ -318,6 +327,68 @@ const runTests = () => {
     ),
     agg(1, 0, 10, 2),
     'aggregate: critic mean 10 stays 10'
+  );
+
+  // ---------------------------------------------------------------------------
+  // resolveFilmDisplayScore: read-side visibility for one-sided ratings
+  // ---------------------------------------------------------------------------
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 0, totalVotes: 0, criticsSkorSotoy: 8.1, criticVotes: 1, scoreScale: 10 }),
+    display(8.1, 8.1, null, 1, 0),
+    'display: critic-only film shows 8.1 and no community score'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 7.2, totalVotes: 2, criticsSkorSotoy: 0, criticVotes: 0, scoreScale: 10 }),
+    display(7.2, null, 7.2, 0, 2),
+    'display: community-only film shows 7.2 and no critic score'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 7.2, totalVotes: 2, criticsSkorSotoy: 9, criticVotes: 1, scoreScale: 10 }),
+    display(8.1, 9, 7.2, 1, 2),
+    'display: both sides shows the rounded simple mean (8.1)'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 6.2, totalVotes: 3, criticsSkorSotoy: 7, criticVotes: 0, scoreScale: 10 }),
+    display(6.2, null, 6.2, 0, 3),
+    'display: persisted criticVotes 0 ignores a positive critic base (community only)'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 7.2, totalVotes: 3, criticsSkorSotoy: 9, criticVotes: 2, scoreScale: 10 }),
+    display(8.1, 9, 7.2, 2, 3),
+    'display: persisted criticVotes 2 uses the critic score in the mean'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 0, totalVotes: 0, criticsSkorSotoy: 0, criticVotes: 0, scoreScale: 10 }),
+    display(null, null, null, 0, 0),
+    'display: no score and no fake zero'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 4.5, totalVotes: 0, criticsSkorSotoy: 0, criticVotes: 0 }),
+    display(4.5, null, null, 0, 0),
+    'display: legacy base-only film keeps its 4.5 base score'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 4.5, totalVotes: 0, criticsSkorSotoy: 8.1, criticVotes: 1, scoreScale: 10 }),
+    display(8.1, 8.1, null, 1, 0),
+    'display: critic + legacy base shows the critic score, not an average with the base'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 4.5, totalVotes: 0, criticsSkorSotoy: 8.1, scoreScale: 10 }),
+    display(8.1, 8.1, null, 1, 0),
+    'display: legacy doc with undefined criticVotes still infers a critic from criticsSkorSotoy'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({
+      ...computeFilmAggregate([rating(8.5, { userRole: 'admin' })]),
+      scoreScale: 10,
+    }),
+    display(8.5, null, 8.5, 0, 1),
+    'display: admin ratings are community, not critic'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 4, totalVotes: 1, criticsSkorSotoy: 4.5, criticVotes: 1, scoreScale: 5 }),
+    display(8.5, 9, 8, 1, 1),
+    'display: explicit scoreScale 5 is normalized to 10 before averaging'
   );
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

@@ -1,5 +1,5 @@
 import type { FilmItem } from '../types';
-import { normalizeFilmScore } from './filmSections';
+import { resolveFilmDisplayScore } from './filmRatings';
 
 export type CardRating =
   | { kind: 'score'; text: string }
@@ -8,17 +8,14 @@ export type CardRating =
 /**
  * Decides what the poster card's rating box should show.
  *
- * A film gets a score whenever it has a positive, finite score after
- * normalization — vote count is not required (imported films may have
- * zero votes but a real TMDB-derived score, which is shown as-is).
- * A zero, missing, negative or non-finite score shows nothing, and the
- * score itself is never fabricated. The returned text is always a
- * single-decimal 10-point value.
+ * Uses the shared display resolver so a critic-only film shows its critic
+ * score immediately, a community-only film shows its community score, and a
+ * film with both sides shows their mean. Legacy base-only films keep their
+ * existing visible base score. A missing score is never fabricated.
  */
 export function getCardRating(film: FilmItem): CardRating {
-  const score = normalizeFilmScore(film);
-  if (!Number.isFinite(score) || score <= 0) return { kind: 'none' };
+  const display = resolveFilmDisplayScore(film);
+  if (!display.hasScore || display.overall === null) return { kind: 'none' };
 
-  const clamped = Math.min(10, score);
-  return { kind: 'score', text: clamped.toFixed(1) };
+  return { kind: 'score', text: display.overall.toFixed(1) };
 }

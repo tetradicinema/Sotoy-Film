@@ -57,6 +57,7 @@ import { FilmRelatedSection } from '../Film/FilmRelatedSection';
 import { fetchFullTmdbCredits } from '../../utils/tmdbHelper';
 import { tmdbMediaType, isPlaceholderWhereToWatch } from '../../utils/tmdbSync';
 import { countReviewAudiences } from '../../utils/shareCardText';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 const RelatedArticleAuthorBadge: React.FC<{ authorId?: string; defaultAuthor?: any }> = ({ authorId, defaultAuthor }) => {
   const author = useDynamicArticleAuthor(authorId, defaultAuthor);
@@ -321,9 +322,11 @@ export const FilmDetailPage: React.FC = () => {
   const isInWatchlist = isItemInAnyCollection(film.id, 'film');
   const showSeasonSection = Boolean(film.tmdbId) && tmdbMediaType(film) === 'tv';
 
-  // The score stays visible whenever a real skorSotoy exists (TMDB
-  // vote_average); it is never gated on review count and never fabricated.
-  const hasScore = Number(film.skorSotoy) > 0;
+  // Shared read-side resolver: a critic-only film is score-visible even when
+  // skorSotoy/totalVotes are still at their base/zero values.
+  const filmScore = resolveFilmDisplayScore(film);
+  const hasScore = filmScore.hasScore;
+  const overallPercent = filmScore.overall === null ? null : Math.round((filmScore.overall / 10.0) * 100);
   // Real vote/review count for UI display: legacy films were seeded with
   // totalVotes: 1 while having no reviews, so a single seed vote reads as 0.
   const displayVoteCount = Math.max(
@@ -411,7 +414,7 @@ export const FilmDetailPage: React.FC = () => {
       audienceCounts.critic + audienceCounts.community > 0;
 
     openShareModal({
-      title: `${film.title} (${film.year})${hasScore ? ` - Skor Sotoy: ${film.skorSotoy.toFixed(1)}/10.0` : ''}`,
+      title: `${film.title} (${film.year})${filmScore.overall !== null ? ` - Skor Sotoy: ${filmScore.overall.toFixed(1)}/10.0` : ''}`,
       text: film.synopsis,
       url: window.location.href,
       type: 'film',
@@ -422,7 +425,7 @@ export const FilmDetailPage: React.FC = () => {
       filmBackdrop: film.backdrop,
       filmGenres: film.genres,
       filmDirector: film.director,
-      rating: film.skorSotoy,
+      rating: filmScore.overall ?? undefined,
       criticReviewCount: audienceCounts.critic,
       communityReviewCount: hasRoleBasedCounts
         ? audienceCounts.community
@@ -571,7 +574,7 @@ export const FilmDetailPage: React.FC = () => {
               {hasScore && (
                 <div className="absolute top-2.5 left-2.5 bg-black/85 backdrop-blur-md px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-xl border border-amber-500/60 text-amber-400 font-medium text-xs sm:text-sm flex items-center gap-1 shadow-lg">
                   <Star className="w-3.5 h-3.5 fill-current text-amber-400" />
-                  <span>{film.skorSotoy.toFixed(1)}</span>
+                  <span>{filmScore.overall?.toFixed(1)}</span>
                 </div>
               )}
             </div>
@@ -637,23 +640,29 @@ export const FilmDetailPage: React.FC = () => {
                 )}
               </div>
 
-              {/* Skor Sotoy Bar - Larger & Amber (only with a real score) */}
+              {/* Skor Sotoy Bar - Larger & Amber (only with a visible score) */}
               {hasScore && (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 sm:gap-6 bg-slate-900/95 p-5 sm:p-6 rounded-2xl border border-slate-800 max-w-2xl shadow-xl">
                 <div className="flex items-center justify-between sm:justify-start gap-5 sm:gap-8 w-full">
                   {/* 1. Si Paling Sotoy */}
                   <div className="flex items-center gap-3">
-                    <div className="font-display font-black text-3xl sm:text-4xl text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.3)] flex items-center gap-1.5">
-                      <span className="text-amber-400">★</span>
-                      <span>{film.criticsSkorSotoy ? film.criticsSkorSotoy.toFixed(1) : film.skorSotoy.toFixed(1)}</span>
-                    </div>
+                    {filmScore.critic !== null ? (
+                      <div className="font-display font-black text-3xl sm:text-4xl text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.3)] flex items-center gap-1.5">
+                        <span className="text-amber-400">★</span>
+                        <span>{filmScore.critic.toFixed(1)}</span>
+                      </div>
+                    ) : (
+                      <div className="text-xs font-bold text-slate-400">Belum dirating kritikus</div>
+                    )}
                     <div className="text-left">
                       <div className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
                         Si Paling Sotoy
                       </div>
-                      <div className="text-[11px] text-amber-400 font-medium">
-                        {criticsReviews.length} reviews
-                      </div>
+                      {filmScore.critic !== null && (
+                        <div className="text-[11px] text-amber-400 font-medium">
+                          {criticsReviews.length} reviews
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -661,17 +670,23 @@ export const FilmDetailPage: React.FC = () => {
 
                   {/* 2. Warga Sotoy */}
                   <div className="flex items-center gap-3">
-                    <div className="font-display font-black text-3xl sm:text-4xl text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.3)] flex items-center gap-1.5">
-                      <span className="text-amber-400">★</span>
-                      <span>{film.skorSotoy.toFixed(1)}</span>
-                    </div>
+                    {filmScore.community !== null ? (
+                      <div className="font-display font-black text-3xl sm:text-4xl text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.3)] flex items-center gap-1.5">
+                        <span className="text-amber-400">★</span>
+                        <span>{filmScore.community.toFixed(1)}</span>
+                      </div>
+                    ) : (
+                      <div className="text-xs font-bold text-slate-400">Belum dirating warga</div>
+                    )}
                     <div className="text-left">
                       <div className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
                         Warga Sotoy
                       </div>
-                      <div className="text-[11px] text-amber-400 font-medium">
-                        {communityReviews.length} reviews
-                      </div>
+                      {filmScore.community !== null && (
+                        <div className="text-[11px] text-amber-400 font-medium">
+                          {communityReviews.length} reviews
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1391,7 +1406,7 @@ crew.name
               </div>
             </div>
 
-            {/* 3. METRIK REKOMENDASI SKOR SOTOY (only with a real score) */}
+            {/* 3. METRIK REKOMENDASI SKOR SOTOY (only with a visible score) */}
             {hasScore && (
             <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
               <h3 className="font-display font-black text-base text-white pb-3 border-b border-slate-800 flex items-center gap-2">
@@ -1401,20 +1416,28 @@ crew.name
 
               <div className="grid grid-cols-2 gap-3 text-center">
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3">
-                  <div className="font-display font-bold text-xl text-amber-400 flex items-center justify-center gap-1">
-                    <span className="text-amber-400">★</span>
-                    <span>{film.criticsSkorSotoy ? film.criticsSkorSotoy.toFixed(1) : film.skorSotoy.toFixed(1)}</span>
-                  </div>
+                  {filmScore.critic !== null ? (
+                    <div className="font-display font-bold text-xl text-amber-400 flex items-center justify-center gap-1">
+                      <span className="text-amber-400">★</span>
+                      <span>{filmScore.critic.toFixed(1)}</span>
+                    </div>
+                  ) : (
+                    <div className="text-xs font-bold text-slate-400">Belum dirating kritikus</div>
+                  )}
                   <div className="text-[10px] font-bold text-amber-400 mt-1 uppercase">
                     Si Paling Sotoy
                   </div>
                 </div>
 
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3">
-                  <div className="font-display font-bold text-xl text-amber-400 flex items-center justify-center gap-1">
-                    <span className="text-amber-400">★</span>
-                    <span>{film.skorSotoy.toFixed(1)}</span>
-                  </div>
+                  {filmScore.community !== null ? (
+                    <div className="font-display font-bold text-xl text-amber-400 flex items-center justify-center gap-1">
+                      <span className="text-amber-400">★</span>
+                      <span>{filmScore.community.toFixed(1)}</span>
+                    </div>
+                  ) : (
+                    <div className="text-xs font-bold text-slate-400">Belum dirating warga</div>
+                  )}
                   <div className="text-[10px] font-bold text-amber-400 mt-1 uppercase">
                     Warga Sotoy
                   </div>
@@ -1425,13 +1448,13 @@ crew.name
                 <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5">
                   <span>Tingkat Kepuasan Penonton</span>
                   <span className="font-medium text-[#FF2E7E]">
-                    {Math.round((film.skorSotoy / 10.0) * 100)}%
+                    {overallPercent ?? 0}%
                   </span>
                 </div>
                 <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
                   <div
                     className="bg-gradient-to-r from-[#FF2E7E] to-[#e0266e] h-full rounded-full"
-                    style={{ width: `${Math.round((film.skorSotoy / 10.0) * 100)}%` }}
+                    style={{ width: `${overallPercent ?? 0}%` }}
                   />
                 </div>
               </div>
