@@ -15,7 +15,12 @@
 import middleware, { isBotUserAgent, config } from '../middleware.js';
 import { STATIC_ROUTE_METADATA_CONFIG, TWITTER_CREATOR, buildArticleMetadata } from '../src/utils/seoMetadata.js';
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
-import { injectMetaTags, buildArticleBodyHtml } from '../src/lib/edge/metaInjection.js';
+import { injectMetaTags, buildArticleBodyHtml, escapeHtml } from '../src/lib/edge/metaInjection.js';
+import {
+  BUSINESS_COLLABORATION_FORMATS,
+  BUSINESS_POLICY_SECTION,
+  EDITORIAL_GUIDELINES_CONTENT,
+} from '../src/content/aboutPages.js';
 
 // Setup Mock Fetch for Standalone, Deterministic Test Execution (Bypasses Google API Free Quota Limitations)
 const originalFetch = globalThis.fetch;
@@ -2951,6 +2956,80 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       getCanonicalHref(privacyAliasHtml) === 'https://www.sotoyfilm.my.id/kebijakan-privasi'
     );
 
+    // Business contact page reuses the shared content module for its crawler body.
+    const businessResponse = await middleware(botRequest('/kontak-bisnis'));
+    const businessHtml = await businessResponse.text();
+    const businessRoot = getRootContent(businessHtml);
+    const policyBullets = BUSINESS_POLICY_SECTION.bullets ?? [];
+
+    check('bot /kontak-bisnis returns 200', businessResponse.status === 200);
+    check(
+      'bot /kontak-bisnis has exactly one h1',
+      countMatches(businessRoot, /<h1\b/gi) === 1 &&
+        businessRoot.includes('<h1>Kerja sama dengan Sotoy Film</h1>')
+    );
+    check(
+      'bot /kontak-bisnis renders the collaboration formats and policy heading',
+      BUSINESS_COLLABORATION_FORMATS.every(format =>
+        businessRoot.includes(`<h2>${escapeHtml(format.heading)}</h2>`)
+      ) && businessRoot.includes(`<h2>${escapeHtml(BUSINESS_POLICY_SECTION.heading)}</h2>`)
+    );
+    check(
+      'bot /kontak-bisnis renders all six policy bullets',
+      policyBullets.length === 6 &&
+        policyBullets.every(bullet => businessRoot.includes(`<li>${escapeHtml(bullet)}</li>`))
+    );
+    check(
+      'bot /kontak-bisnis links to /pedoman-redaksi from the policy section',
+      businessRoot.includes('<a href="/pedoman-redaksi">Baca Pedoman Redaksi</a>')
+    );
+    check(
+      'bot /kontak-bisnis mentions the public contact email',
+      businessRoot.includes('admin.sotoyfilm@gmail.com')
+    );
+    check('bot /kontak-bisnis body keeps balanced tags', hasBalancedTags(businessRoot));
+    check(
+      'bot /kontak-bisnis title and description match the static config',
+      businessHtml.includes('<title>Kontak &amp; Kemitraan Bisnis - Sotoy Film</title>') &&
+        getMetaContent(businessHtml, 'description') ===
+          'Kerja sama editorial, liputan festival, sponsorship, dan iklan di Sotoy Film. Label sponsor serta tautan afiliasi selalu diungkapkan kepada pembaca.'
+    );
+    expectSingleSeoTagSet('bot /kontak-bisnis', businessHtml, check);
+    check(
+      'bot /kontak-bisnis canonical is /kontak-bisnis',
+      getCanonicalHref(businessHtml) === 'https://www.sotoyfilm.my.id/kontak-bisnis'
+    );
+
+    const businessAliasResponse = await middleware(botRequest('/business-inquiries'));
+    const businessAliasHtml = await businessAliasResponse.text();
+    check(
+      'bot /business-inquiries serves the same structured body',
+      getRootContent(businessAliasHtml) === businessRoot
+    );
+    check(
+      '/business-inquiries keeps its own canonical (no alias mapping)',
+      getCanonicalHref(businessAliasHtml) === 'https://www.sotoyfilm.my.id/business-inquiries'
+    );
+
+    const joinedPolicyText = policyBullets.join(' ').toLowerCase();
+    const forbiddenSponsorClaims = ['memengaruhi skor', 'menentukan skor', 'mengubah skor'];
+    check(
+      'business policy bullets contain no forbidden sponsor claims',
+      forbiddenSponsorClaims.every(claim => !joinedPolicyText.includes(claim))
+    );
+    const guidelinesSponsorBullets =
+      EDITORIAL_GUIDELINES_CONTENT.sections.find(
+        section => section.id === 'sponsor-afiliasi-dan-iklan'
+      )?.bullets ?? [];
+    check(
+      'business policy keeps sponsor-score independence consistent with Pedoman Redaksi',
+      guidelinesSponsorBullets.some(bullet =>
+        bullet.includes('Sponsor tidak memengaruhi isi redaksi maupun skor')
+      ) &&
+        joinedPolicyText.includes('sponsor tidak menentukan isi redaksi') &&
+        joinedPolicyText.includes('maupun skor')
+    );
+
     const humanHeaders = {
       'user-agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
@@ -2961,6 +3040,8 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       '/pedoman-redaksi',
       '/kebijakan-privasi',
       '/privacy-policy',
+      '/kontak-bisnis',
+      '/business-inquiries',
     ]) {
       const response = await middleware(
         new Request(`https://www.sotoyfilm.my.id${path}`, { method: 'GET', headers: humanHeaders })

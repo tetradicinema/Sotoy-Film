@@ -13,7 +13,7 @@ import {
   fetchAuthorProfileForSeo,
   fetchAuthorPublishedArticles,
 } from './src/lib/edge/firestoreRest.js';
-import { injectMetaTags, injectRootContent, injectPrefetchData, injectSeoLists, buildArticleBodyHtml, buildAuthorBodyHtml, buildFilmBodyHtml, buildAboutPageBodyHtml, buildEditorialGuidelinesBodyHtml, FALLBACK_HTML_TEMPLATE } from './src/lib/edge/metaInjection.js';
+import { injectMetaTags, injectRootContent, injectPrefetchData, injectSeoLists, buildArticleBodyHtml, buildAuthorBodyHtml, buildFilmBodyHtml, buildAboutPageBodyHtml, buildEditorialGuidelinesBodyHtml, buildBusinessInquiriesBodyHtml, FALLBACK_HTML_TEMPLATE } from './src/lib/edge/metaInjection.js';
 import { buildPrivacyPolicyBodyHtml } from './src/lib/edge/staticPageBody.js';
 import {
   buildPeopleListBodyHtml,
@@ -345,6 +345,8 @@ async function buildStaticRouteResponse(
   const isEditorialGuidelines = cleanPath === '/pedoman-redaksi';
   const isPrivacyPolicy =
     cleanPath === '/kebijakan-privasi' || cleanPath === '/privacy-policy';
+  const isBusinessInquiries =
+    cleanPath === '/kontak-bisnis' || cleanPath === '/business-inquiries';
 
   let html = await fetchBaseHtml(request);
   if (!html) {
@@ -403,6 +405,8 @@ async function buildStaticRouteResponse(
     finalHtml = injectRootContent(finalHtml, buildEditorialGuidelinesBodyHtml());
   } else if (isPrivacyPolicy) {
     finalHtml = injectRootContent(finalHtml, buildPrivacyPolicyBodyHtml());
+  } else if (isBusinessInquiries) {
+    finalHtml = injectRootContent(finalHtml, buildBusinessInquiriesBodyHtml());
   }
 
   return new Response(finalHtml, {

@@ -851,13 +851,13 @@ export const STATIC_ROUTE_METADATA_CONFIG: Record<
   '/kontak-bisnis': {
     title: 'Kontak & Kemitraan Bisnis - Sotoy Film',
     description:
-      'Hubungi tim media Sotoy Film untuk kerjasama editorial, liputan festival film, sponsorship, dan periklanan.',
+      'Kerja sama editorial, liputan festival, sponsorship, dan iklan di Sotoy Film. Label sponsor serta tautan afiliasi selalu diungkapkan kepada pembaca.',
     type: 'website',
   },
   '/business-inquiries': {
     title: 'Kontak & Kemitraan Bisnis - Sotoy Film',
     description:
-      'Hubungi tim media Sotoy Film untuk kerjasama editorial, liputan festival film, sponsorship, dan periklanan.',
+      'Kerja sama editorial, liputan festival, sponsorship, dan iklan di Sotoy Film. Label sponsor serta tautan afiliasi selalu diungkapkan kepada pembaca.',
     type: 'website',
   },
   '/panduan-leaderboard': {

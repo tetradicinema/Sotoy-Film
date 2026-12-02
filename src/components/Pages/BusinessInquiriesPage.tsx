@@ -9,9 +9,18 @@ import {
   Film,
   Camera,
   CheckCircle2,
+  BadgeDollarSign,
+  ArrowRight,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AdBannerSlot } from '../Common/AdBannerSlot';
+import { SmartLink } from '../Common/SmartLink';
+import {
+  BUSINESS_COLLABORATION_FORMATS,
+  BUSINESS_INQUIRIES_H1,
+  BUSINESS_INQUIRIES_INTRO,
+  BUSINESS_POLICY_SECTION,
+} from '../../content/aboutPages';
 
 const PARTNERSHIP_TYPE_LABELS: Record<string, string> = {
   screening: 'Special Community Screening & Premiere',
@@ -20,6 +29,30 @@ const PARTNERSHIP_TYPE_LABELS: Record<string, string> = {
   gear_review: 'Cinema Gear Testing & Hardware Review',
   media_partner: 'Official Media Partner Festival Sinema',
   custom: 'Program Kustom / Lainnya',
+};
+
+/** Icon and accent per collaboration format, keyed by the shared content id. */
+const FORMAT_STYLES: Record<string, { icon: React.ReactNode; accent: string; hover: string }> = {
+  screening: {
+    icon: <Film className="w-5 h-5" />,
+    accent: 'bg-[#FF2E7E]/10 text-[#FF2E7E]',
+    hover: 'hover:border-[#FF2E7E]/50',
+  },
+  editorial: {
+    icon: <Award className="w-5 h-5" />,
+    accent: 'bg-[#FF2E7E]/10 text-[#FF2E7E]',
+    hover: 'hover:border-[#FF2E7E]/50',
+  },
+  display: {
+    icon: <TrendingUp className="w-5 h-5" />,
+    accent: 'bg-[#FF2E7E]/10 text-[#FF2E7E]',
+    hover: 'hover:border-[#FF2E7E]/50',
+  },
+  gear: {
+    icon: <Camera className="w-5 h-5" />,
+    accent: 'bg-purple-500/10 text-purple-400',
+    hover: 'hover:border-purple-400/50',
+  },
 };
 
 export const BusinessInquiriesPage: React.FC = () => {
@@ -75,11 +108,11 @@ export const BusinessInquiriesPage: React.FC = () => {
           </div>
 
           <h1 className="font-display font-black text-3xl sm:text-5xl text-white tracking-tight leading-tight">
-            Kerja sama dengan Sotoy Film
+            {BUSINESS_INQUIRIES_H1}
           </h1>
 
           <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
-            Sotoy Film menerima kerja sama dengan rumah produksi, distributor, komunitas film, dan brand yang relevan dengan dunia film. Ceritakan rencanamu lewat email atau formulir di bawah.
+            {BUSINESS_INQUIRIES_INTRO}
           </p>
         </div>
 
@@ -98,55 +131,63 @@ export const BusinessInquiriesPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 space-y-3 hover:border-[#FF2E7E]/50 transition-colors shadow-lg">
-              <div className="w-10 h-10 rounded-2xl bg-[#FF2E7E]/10 text-[#FF2E7E] flex items-center justify-center">
-                <Film className="w-5 h-5" />
-              </div>
-              <h3 className="font-display font-black text-lg text-white">
-                Exclusive Premiere & Community Screening
-              </h3>
-              <p className="text-slate-300 text-xs leading-relaxed">
-                Pemutaran atau nonton bareng untuk komunitas, bisa disertai tanya jawab dengan tim film. Format dan kapasitas dibahas per acara.
-              </p>
-            </div>
-
-            <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 space-y-3 hover:border-[#FF2E7E]/50 transition-colors shadow-lg">
-              <div className="w-10 h-10 rounded-2xl bg-[#FF2E7E]/10 text-[#FF2E7E] flex items-center justify-center">
-                <Award className="w-5 h-5" />
-              </div>
-              <h3 className="font-display font-black text-lg text-white">
-                Editorial Showcase & Filmmaker In-Depth
-              </h3>
-              <p className="text-slate-300 text-xs leading-relaxed">
-                Artikel liputan, wawancara sineas, atau pembahasan proses kreatif yang ditulis penulis Sotoy Film. Konten berbayar diberi label sponsor yang jelas.
-              </p>
-            </div>
-
-            <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 space-y-3 hover:border-[#FF2E7E]/50 transition-colors shadow-lg">
-              <div className="w-10 h-10 rounded-2xl bg-[#FF2E7E]/10 text-[#FF2E7E] flex items-center justify-center">
-                <TrendingUp className="w-5 h-5" />
-              </div>
-              <h3 className="font-display font-black text-lg text-white">
-                Display Ad Placements (Leaderboard & Sidebar)
-              </h3>
-              <p className="text-slate-300 text-xs leading-relaxed">
-                Banner di beranda, halaman artikel, dan halaman film. Posisi dan harga disepakati per kampanye.
-              </p>
-            </div>
-
-            <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 space-y-3 hover:border-purple-400/50 transition-colors shadow-lg">
-              <div className="w-10 h-10 rounded-2xl bg-purple-500/10 text-purple-400 flex items-center justify-center">
-                <Camera className="w-5 h-5" />
-              </div>
-              <h3 className="font-display font-black text-lg text-white">
-                Cinema Gear Testing & Tech Review
-              </h3>
-              <p className="text-slate-300 text-xs leading-relaxed">
-                Ulasan peralatan film seperti kamera, lensa, dan lampu dalam bentuk tulisan. Penilaian tetap independen.
-              </p>
-            </div>
+            {BUSINESS_COLLABORATION_FORMATS.map(format => {
+              const style = FORMAT_STYLES[format.id];
+              return (
+                <div
+                  key={format.id}
+                  className={`bg-[#171717] border border-slate-800 rounded-3xl p-6 space-y-3 ${style.hover} transition-colors shadow-lg`}
+                >
+                  <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${style.accent}`}>
+                    {style.icon}
+                  </div>
+                  <h3 className="font-display font-black text-lg text-white">
+                    {format.heading}
+                  </h3>
+                  <p className="text-slate-300 text-xs leading-relaxed">
+                    {format.description}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </div>
+
+        {/* Sponsor, affiliate & independence policy */}
+        <section className="bg-[#171717] border border-slate-800 rounded-3xl p-6 sm:p-10 space-y-5 shadow-lg relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-72 h-72 bg-[#FF2E7E]/10 rounded-full blur-3xl pointer-events-none" />
+
+          <h2 className="font-display font-black text-2xl sm:text-3xl text-white flex items-center gap-3">
+            <BadgeDollarSign className="w-6 h-6 text-[#FF2E7E] shrink-0" />
+            <span>{BUSINESS_POLICY_SECTION.heading}</span>
+          </h2>
+
+          {(BUSINESS_POLICY_SECTION.paragraphs ?? []).map(paragraph => (
+            <p key={paragraph} className="text-slate-300 text-sm sm:text-base leading-relaxed">
+              {paragraph}
+            </p>
+          ))}
+
+          <ul className="space-y-2 text-slate-300 text-sm sm:text-base leading-relaxed">
+            {(BUSINESS_POLICY_SECTION.bullets ?? []).map(bullet => (
+              <li key={bullet} className="flex gap-2.5">
+                <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#FF2E7E] shrink-0" />
+                <span>{bullet}</span>
+              </li>
+            ))}
+          </ul>
+
+          {(BUSINESS_POLICY_SECTION.links ?? []).map(link => (
+            <SmartLink
+              key={link.href}
+              to={link.href}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800/80 border border-slate-700 hover:border-[#FF2E7E]/60 text-slate-200 hover:text-white text-xs font-semibold transition-colors"
+            >
+              <span>{link.label}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </SmartLink>
+          ))}
+        </section>
 
         {/* Business Inquiry Form */}
         <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 sm:p-10 shadow-2xl relative overflow-hidden">

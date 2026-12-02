@@ -10,6 +10,7 @@ import { pickArticleIsoDate } from './isoDate.js';
 import {
   ABOUT_PAGE_CONTENT,
   ABOUT_TEAM,
+  BUSINESS_INQUIRIES_CONTENT,
   EDITORIAL_GUIDELINES_CONTENT,
   type ContentLink,
   type StaticPageContent,
@@ -1109,6 +1110,11 @@ export function buildAboutPageBodyHtml(): string {
 /** Crawler body for /pedoman-redaksi. */
 export function buildEditorialGuidelinesBodyHtml(): string {
   return buildSharedStaticPageBodyHtml(EDITORIAL_GUIDELINES_CONTENT);
+}
+
+/** Crawler body for /kontak-bisnis and /business-inquiries. */
+export function buildBusinessInquiriesBodyHtml(): string {
+  return buildSharedStaticPageBodyHtml(BUSINESS_INQUIRIES_CONTENT);
 }
 
 /**

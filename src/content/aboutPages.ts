@@ -193,3 +193,87 @@ export const EDITORIAL_GUIDELINES_CONTENT: StaticPageContent = {
   ],
   footerNote: 'Terakhir diperbarui: November 2026.',
 };
+
+/** Paid collaboration formats offered on the business contact page. */
+export interface BusinessCollaborationFormat {
+  id: string;
+  heading: string;
+  description: string;
+}
+
+export const BUSINESS_INQUIRIES_H1 = 'Kerja sama dengan Sotoy Film';
+
+export const BUSINESS_INQUIRIES_INTRO =
+  'Sotoy Film menerima kerja sama dengan rumah produksi, distributor, komunitas film, dan brand yang relevan dengan dunia film. Ceritakan rencanamu lewat email atau formulir di bawah.';
+
+export const BUSINESS_COLLABORATION_FORMATS: BusinessCollaborationFormat[] = [
+  {
+    id: 'screening',
+    heading: 'Exclusive Premiere & Community Screening',
+    description:
+      'Pemutaran atau nonton bareng untuk komunitas, bisa disertai tanya jawab dengan tim film. Format dan kapasitas dibahas per acara.',
+  },
+  {
+    id: 'editorial',
+    heading: 'Editorial Showcase & Filmmaker In-Depth',
+    description:
+      'Artikel liputan, wawancara sineas, atau pembahasan proses kreatif yang ditulis penulis Sotoy Film. Konten berbayar diberi label sponsor yang jelas.',
+  },
+  {
+    id: 'display',
+    heading: 'Display Ad Placements (Leaderboard & Sidebar)',
+    description:
+      'Banner di beranda, halaman artikel, dan halaman film. Posisi dan harga disepakati per kampanye.',
+  },
+  {
+    id: 'gear',
+    heading: 'Cinema Gear Testing & Tech Review',
+    description:
+      'Ulasan peralatan film seperti kamera, lensa, dan lampu dalam bentuk tulisan. Penilaian tetap independen.',
+  },
+];
+
+/**
+ * Disclosure rules shown on /kontak-bisnis. The wording mirrors the Pedoman
+ * Redaksi section (see `EDITORIAL_GUIDELINES_CONTENT`): sponsored work is
+ * labelled, sponsors never set the score, and affiliate links are disclosed.
+ */
+export const BUSINESS_POLICY_SECTION: ContentSection = {
+  id: 'label-sponsor-afiliasi',
+  heading: 'Label sponsor, afiliasi, dan independensi',
+  paragraphs: [
+    'Semua kerja sama berbayar di Sotoy Film mengikuti Pedoman Redaksi dan diungkapkan kepada pembaca.',
+  ],
+  bullets: [
+    'Konten berbayar, seperti artikel, wawancara, atau liputan yang didanai mitra, diberi label "Sponsor" yang terlihat jelas di awal konten.',
+    'Sponsor tidak menentukan isi redaksi, sudut pandang, maupun skor. Mitra tidak berhak menyunting atau menyetujui penilaian kami.',
+    'Ulasan peralatan dan produk tetap independen. Unit pinjaman atau produk dari pihak lain disebutkan di artikelnya.',
+    'Tautan afiliasi, bila ada, ditandai dan diungkapkan. Kami dapat menerima komisi dari pembelian lewat tautan itu.',
+    'Saat ini Sotoy Film belum menayangkan iklan. Bila nanti ada iklan tampilan, iklan dipisahkan dari konten redaksi dan diberi tanda "Iklan".',
+    'Kami dapat menolak kerja sama yang bertentangan dengan Pedoman Redaksi.',
+  ],
+  links: [{ label: 'Baca Pedoman Redaksi', href: '/pedoman-redaksi' }],
+};
+
+/**
+ * Crawler body for /kontak-bisnis. The React page renders the same constants
+ * (headline, intro, collaboration formats, policy section), so the visible
+ * copy and the bot response cannot drift apart.
+ */
+export const BUSINESS_INQUIRIES_CONTENT: StaticPageContent = {
+  h1: BUSINESS_INQUIRIES_H1,
+  intro: [BUSINESS_INQUIRIES_INTRO],
+  sections: [
+    ...BUSINESS_COLLABORATION_FORMATS.map(format => ({
+      id: format.id,
+      heading: format.heading,
+      paragraphs: [format.description],
+    })),
+    BUSINESS_POLICY_SECTION,
+    {
+      id: 'kontak',
+      heading: 'Kontak',
+      paragraphs: [`Email resmi Sotoy Film adalah ${SITE_PUBLIC_EMAIL}.`],
+    },
+  ],
+};
