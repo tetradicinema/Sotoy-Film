@@ -323,7 +323,7 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
       {robots ? (
         <meta name="robots" content={robots} />
       ) : effectiveNoindex ? (
-        <meta name="robots" content="noindex, nofollow" />
+        <meta name="robots" content="noindex, follow" />
       ) : null}
 
       {/* Open Graph / Facebook / WhatsApp */}

@@ -5,7 +5,6 @@
 ## Main Pages
 
 - [Home](https://www.sotoyfilm.my.id/): Latest reviews, trending news, and community buzz.
-- [Film Database](https://www.sotoyfilm.my.id/film-database): Exhaustive catalog of movies, series, and animation with "Skor Sotoy" ratings.
 - [Film Recommendations](https://www.sotoyfilm.my.id/rekomendasi-film): Curated film recommendations.
 - [Community Feed](https://www.sotoyfilm.my.id/komunitas): Community buzz and discussion about films.
 
@@ -36,5 +35,4 @@
 ## URL Patterns
 
 - Editorial articles: /artikel/{slug}
-- Film pages: /film/{slug}
 - Category hubs: /kategori/{name}

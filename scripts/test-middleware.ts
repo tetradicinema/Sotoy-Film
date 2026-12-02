@@ -521,6 +521,32 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
     });
   }
 
+  // Editorial-evidence fixtures for the /film/:slug robots policy.
+  for (const fixture of [
+    { slug: 'film-critic-votes', title: 'Critic Voted Film', totalVotes: 0, criticVotes: 1 },
+    { slug: 'film-one-vote', title: 'One Vote Film', totalVotes: 1, criticVotes: 0 },
+    { slug: 'film-three-votes', title: 'Three Vote Film', totalVotes: 3, criticVotes: 0 },
+  ]) {
+    if (urlStr.includes(`/documents/films/${fixture.slug}`)) {
+      return new Response(JSON.stringify({
+        name: `${RATING_GUARD_DOC_PREFIX}/${fixture.slug}`,
+        fields: {
+          title: { stringValue: fixture.title },
+          slug: { stringValue: fixture.slug },
+          year: { integerValue: '2026' },
+          synopsis: { stringValue: `${fixture.title} synopsis.` },
+          skorSotoy: { doubleValue: 7.5 },
+          totalVotes: { integerValue: String(fixture.totalVotes) },
+          criticVotes: { integerValue: String(fixture.criticVotes) },
+          scoreScale: { integerValue: '10' },
+        },
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+  }
+
   // aggregateRating guard fixtures: one legacy doubled score and the
   // insufficient-evidence cases that must never receive rich-result markup.
   const ratingGuardDocs = [
@@ -2197,6 +2223,40 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     );
   }
 
+  // /film/:slug editorial-evidence robots policy (meta and header must agree)
+  {
+    const criticResponse = await middleware(botRequest('/film/film-critic-votes'));
+    const criticHtml = await criticResponse.text();
+    check(
+      'film with criticVotes > 0 is indexable',
+      criticResponse.headers.get('x-robots-tag') === 'all' &&
+        getMetaContent(criticHtml, 'robots') === ''
+    );
+
+    const oneVoteResponse = await middleware(botRequest('/film/film-one-vote'));
+    const oneVoteHtml = await oneVoteResponse.text();
+    check(
+      'film with totalVotes 1 is noindex, follow',
+      oneVoteResponse.headers.get('x-robots-tag') === 'noindex, follow' &&
+        getMetaContent(oneVoteHtml, 'robots') === 'noindex, follow'
+    );
+
+    const threeVotesResponse = await middleware(botRequest('/film/film-three-votes'));
+    const threeVotesHtml = await threeVotesResponse.text();
+    check(
+      'film with totalVotes 3 is indexable',
+      threeVotesResponse.headers.get('x-robots-tag') === 'all' &&
+        getMetaContent(threeVotesHtml, 'robots') === ''
+    );
+
+    const missingResponse = await middleware(botRequest('/film/no-such-film-document'));
+    check(
+      'missing film document fails open (passes through to the SPA)',
+      missingResponse.headers.get('x-middleware-next') === '1' &&
+        (await missingResponse.text()) === ''
+    );
+  }
+
   // Embedded prefetch payload for JS-rendering crawlers
   {
     const filmResponse = await middleware(botRequest('/film/breaking-bad'));
@@ -2291,8 +2351,12 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     );
     check('/person og:type is profile', getOgContent(html, 'og:type') === 'profile');
     check(
-      '/person sets the indexable x-robots-tag',
-      response.headers.get('x-robots-tag') === 'all'
+      '/person sets the noindex, follow x-robots-tag',
+      response.headers.get('x-robots-tag') === 'noindex, follow'
+    );
+    check(
+      '/person has a noindex, follow robots meta',
+      getMetaContent(html, 'robots') === 'noindex, follow'
     );
     check(
       '/person uses the short HTML cache',
@@ -2405,6 +2469,14 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       '/people does not receive the film/article list payload',
       !html.includes('id="seo-lists"')
     );
+    check(
+      '/people sets the noindex, follow x-robots-tag',
+      response.headers.get('x-robots-tag') === 'noindex, follow'
+    );
+    check(
+      '/people has a noindex, follow robots meta',
+      getMetaContent(html, 'robots') === 'noindex, follow'
+    );
   }
 
   // Fall-through cases: the SPA must still load for every failure mode
@@ -2498,8 +2570,12 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     );
     check('/franchise og:type is website', getOgContent(html, 'og:type') === 'website');
     check(
-      '/franchise sets the indexable x-robots-tag',
-      response.headers.get('x-robots-tag') === 'all'
+      '/franchise sets the noindex, follow x-robots-tag',
+      response.headers.get('x-robots-tag') === 'noindex, follow'
+    );
+    check(
+      '/franchise has a noindex, follow robots meta',
+      getMetaContent(html, 'robots') === 'noindex, follow'
     );
     check(
       '/franchise uses the short HTML cache',
@@ -2680,6 +2756,22 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
         response.headers.get('cache-control') ===
           'public, s-maxage=60, stale-while-revalidate=300'
       );
+      if (path === '/film-database') {
+        check(
+          '/film-database sets the noindex, follow x-robots-tag',
+          response.headers.get('x-robots-tag') === 'noindex, follow'
+        );
+        check(
+          '/film-database has a noindex, follow robots meta',
+          getMetaContent(html, 'robots') === 'noindex, follow'
+        );
+      } else {
+        check(
+          '/ keeps the indexable x-robots-tag',
+          response.headers.get('x-robots-tag') === 'all' &&
+            getMetaContent(html, 'robots') === ''
+        );
+      }
       canonicals.push(canonical);
     }
 

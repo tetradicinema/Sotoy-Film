@@ -120,6 +120,7 @@ export const PeoplePage: React.FC = () => {
         title="Orang Populer - Aktor, Sutradara, dan Kru | Sotoy Film"
         description="Daftar aktor, sutradara, dan kru film serta series yang sedang ramai dibicarakan minggu ini, lengkap dengan biografi dan filmografi."
         canonicalUrl={`${DEFAULT_BASE_URL}/people`}
+        robots="noindex, follow"
       />
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
         <header className="mb-8">

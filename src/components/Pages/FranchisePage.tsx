@@ -326,26 +326,17 @@ export const FranchisePage: React.FC = () => {
     toSchemaItems(buildFranchiseBreadcrumbs(franchiseId!, displayName))
   );
 
-  // Pages with zero catalog titles only mirror TMDB data: keep them out of
-  // the index only once the catalogue actually loaded (a blocked or still
-  // loading Firestore SDK must never flip this page to noindex). Otherwise
-  // keep the normal indexable SEO with the canonical URL.
-  const thinPage =
-    !isLoadingFilms && films.length > 0 && catalogCount === 0;
-  const seo = thinPage
-    ? {
-        title: seoTitle,
-        description: seoDescription,
-        robots: 'noindex, follow' as const,
-        schema: breadcrumbSchema,
-      }
-    : {
-        title: seoTitle,
-        description: seoDescription,
-        canonicalUrl,
-        type: 'website' as const,
-        schema: breadcrumbSchema,
-      };
+  // Franchise pages are TMDB-derived mirrors, so they stay out of the index
+  // regardless of how many catalog titles they contain. Keep the canonical
+  // URL for the entity links rendered inside the page.
+  const seo = {
+    title: seoTitle,
+    description: seoDescription,
+    canonicalUrl,
+    type: 'website' as const,
+    robots: 'noindex, follow' as const,
+    schema: breadcrumbSchema,
+  };
 
   return (
     <>

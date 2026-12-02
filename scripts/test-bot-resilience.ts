@@ -181,38 +181,36 @@ async function runSitemapTests(): Promise<void> {
   console.warn = () => {};
   const snapshotXml = fs.readFileSync(snapshotPath, 'utf-8');
 
-  const emptyXml = await runSitemap(emptyLiveFetch, '/sitemap.xml', {});
+  // The committed snapshot carries the durable content (articles, static pages,
+  // categories) and is above the 100-URL validity floor, so a degraded live
+  // result must fall back to it with the short cache header.
   assert(
-    emptyXml.status === 200,
-    'empty live XML: falls back to the snapshot with HTTP 200'
-  );
-  assertEquals(
-    emptyXml.headers['cache-control'],
-    'public, s-maxage=300, stale-while-revalidate=600',
-    'empty live XML: uses the short degraded cache header'
-  );
-  assert(
-    emptyXml.headers['cache-control'] !==
-      'public, s-maxage=3600, stale-while-revalidate=86400',
-    'empty live XML: never receives the 1-hour healthy header'
-  );
-  assertEquals(emptyXml.body, snapshotXml, 'empty live XML: serves the snapshot unchanged');
-  assert(
-    countLocs(emptyXml.body) >= 300,
-    'empty live XML: snapshot contains at least 300 <loc> entries'
+    countLocs(snapshotXml) >= 100,
+    'snapshot: stays above the 100-URL validity floor'
   );
 
-  const nonArrayXml = await runSitemap(nonArrayLiveFetch, '/sitemap.xml', {});
-  assertEquals(
-    nonArrayXml.headers['cache-control'],
-    'public, s-maxage=300, stale-while-revalidate=600',
-    'non-array live XML: uses the short degraded cache header'
-  );
-  assertEquals(
-    nonArrayXml.body,
-    snapshotXml,
-    'non-array live XML: falls back to the snapshot'
-  );
+  for (const [name, fetcher] of [
+    ['empty live XML', emptyLiveFetch],
+    ['non-array live XML', nonArrayLiveFetch],
+  ] as const) {
+    const response = await runSitemap(fetcher, '/sitemap.xml', {});
+    assert(response.status === 200, `${name}: falls back to the snapshot with HTTP 200`);
+    assertEquals(
+      response.headers['cache-control'],
+      'public, s-maxage=300, stale-while-revalidate=600',
+      `${name}: uses the short degraded cache header`
+    );
+    assert(
+      response.headers['cache-control'] !==
+        'public, s-maxage=3600, stale-while-revalidate=86400',
+      `${name}: never receives the 1-hour healthy header`
+    );
+    assertEquals(response.body, snapshotXml, `${name}: serves the snapshot unchanged`);
+    assert(
+      !response.body.includes('/person/') && !response.body.includes('/franchise/'),
+      `${name}: never resurrects removed TMDB URLs`
+    );
+  }
 
   const emptyCsv = await runSitemap(emptyLiveFetch, '/sitemap.csv', { format: 'csv' });
   assert(
@@ -229,9 +227,43 @@ async function runSitemapTests(): Promise<void> {
     'empty live CSV: never receives the 1-hour healthy header'
   );
   assert(
-    emptyCsv.body.split('\r\n').length >= 300,
+    emptyCsv.body.split('\r\n').length >= 100,
     'empty live CSV: is not the 19-row static-only output'
   );
+
+  // A snapshot below the new floor is still rejected: the handler must answer
+  // 503 rather than cache a truncated sitemap.
+  const belowFloorXml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    `  <url><loc>https://www.sotoyfilm.my.id/</loc></url>\n` +
+    `  <url><loc>https://www.sotoyfilm.my.id/tentang</loc></url>\n` +
+    '</urlset>\n';
+
+  try {
+    fs.writeFileSync(snapshotPath, belowFloorXml, 'utf-8');
+    assert(countLocs(belowFloorXml) < 100, 'below-floor fixture: has fewer than 100 URLs');
+
+    const belowFloor = await runSitemap(emptyLiveFetch, '/sitemap.xml', {});
+    assert(belowFloor.status === 503, 'below-floor snapshot: responds 503');
+    assertEquals(
+      belowFloor.headers['cache-control'],
+      'no-store',
+      'below-floor snapshot: uses no-store'
+    );
+    assertEquals(
+      belowFloor.headers['retry-after'],
+      '300',
+      'below-floor snapshot: asks crawlers to retry later'
+    );
+    assertEquals(
+      belowFloor.body,
+      'Service Unavailable',
+      'below-floor snapshot: is not served'
+    );
+  } finally {
+    fs.writeFileSync(snapshotPath, snapshotXml, 'utf-8');
+  }
 
   console.warn = realWarn;
 }

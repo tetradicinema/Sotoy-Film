@@ -9,8 +9,7 @@ import {
   isArticlePublished,
 } from '../src/lib/edge/firestoreRest.js';
 import { slugify } from '../src/utils/slugify.js';
-import { fetchPopularPeopleForSitemap } from '../src/lib/edge/personMeta.js';
-import { buildFranchiseSitemapEntries } from '../src/lib/edge/franchiseMeta.js';
+import { hasFilmEditorialValue } from '../src/utils/filmIndexing.js';
 import { buildAuthorSitemapEntries } from '../src/lib/edge/authorSitemap.js';
 
 const BASE_URL = 'https://www.sotoyfilm.my.id';
@@ -35,7 +34,12 @@ const SITEMAP_SELECT_FIELDS = [
   'publishedAtTimestamp',
   'createdAt',
   'excerpt',
-  // TMDB collection ("franchise") grouping for /franchise/:idSlug entries.
+  // Editorial-evidence counters: a film URL only enters the sitemap when one
+  // of these shows real Sotoy ratings (see src/utils/filmIndexing.ts).
+  'totalVotes',
+  'criticVotes',
+  // TMDB collection ("franchise") grouping is no longer emitted, but the
+  // fields stay harmless for older documents.
   'collectionId',
   'collectionName',
 ];
@@ -100,10 +104,8 @@ function formatDateToYMD(val: any, fallbackDate: string): string {
 function getStaticItems(): SitemapItem[] {
   return [
     { link: `${BASE_URL}/`, title: 'Sotoy Film - Beranda', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '1.0' },
-    { link: `${BASE_URL}/film-database`, title: 'Film Database', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '0.9' },
     { link: `${BASE_URL}/rekomendasi-film`, title: 'Rekomendasi Film', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.8' },
     { link: `${BASE_URL}/komunitas`, title: 'Komunitas', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '0.8' },
-    { link: `${BASE_URL}/people`, title: 'Orang Populer', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
     { link: `${BASE_URL}/panduan-leaderboard`, title: 'Panduan Leaderboard', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
     { link: `${BASE_URL}/panduan`, title: 'Panduan & FAQ', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
     { link: `${BASE_URL}/tentang-kami`, title: 'Tentang Kami', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
@@ -167,8 +169,13 @@ function buildXml(items: SitemapItem[]): string {
   return xml;
 }
 
-/** A degraded response may only fall back to a snapshot that is actually useful. */
-const MIN_SNAPSHOT_LOCS = 300;
+/**
+ * A degraded response may only fall back to a snapshot that is actually useful.
+ * TMDB-derived URLs no longer enter the sitemap, so the old 300-URL floor is
+ * unreachable by design. The floor now covers the durable content: published
+ * articles, static pages and category hubs.
+ */
+const MIN_SNAPSHOT_LOCS = 100;
 
 function countOccurrences(value: string, pattern: RegExp): number {
   return (value.match(pattern) || []).length;
@@ -180,8 +187,9 @@ function countSnapshotLocs(xml: string): number {
 
 /**
  * A snapshot is only usable when it is structurally complete and carries at
- * least 300 URLs. A truncated/partial snapshot must never be cached as if it
- * were a healthy live sitemap.
+ * least MIN_SNAPSHOT_LOCS URLs (articles + static pages + categories; TMDB
+ * pages are intentionally absent). A truncated/partial snapshot must never be
+ * cached as if it were a healthy live sitemap.
  */
 function isValidSnapshotXml(xml: string): boolean {
   if (!xml || !xml.includes('<urlset') || !xml.trimEnd().endsWith('</urlset>')) {
@@ -203,7 +211,7 @@ function isValidSnapshotXml(xml: string): boolean {
 
 /**
  * Returns the build-time snapshot only when it is a complete sitemap with at
- * least 300 URLs.
+ * least MIN_SNAPSHOT_LOCS URLs.
  */
 function getSnapshotXml(): string | null {
   const candidatePaths = [
@@ -412,6 +420,11 @@ async function generateLiveSitemapItems(): Promise<LiveSitemapResult> {
   const seenFilmSlugs = new Set<string>();
 
   for (const film of rawFilms) {
+    // TMDB pages stay out of the index unless the film carries real editorial
+    // evidence; the same predicate drives the meta robots tag in the edge and
+    // client layers.
+    if (!hasFilmEditorialValue(film)) continue;
+
     const slug = film.slug || (film.title ? slugify(film.title) : film.id);
     if (!slug || seenFilmSlugs.has(slug)) continue;
     seenFilmSlugs.add(slug);
@@ -425,60 +438,6 @@ async function generateLiveSitemapItems(): Promise<LiveSitemapResult> {
       lastmod,
       changefreq: 'monthly',
       priority: '0.9',
-    });
-  }
-
-  // Franchises grouped from the already-fetched films. Best effort: the
-  // helper never throws and only emits franchises with at least 2 catalog
-  // films (thin pages stay out of the sitemap), so a problem here can never
-  // remove or reorder the static/article/film/person entries above. No
-  // extra TMDB call is needed: collectionId/collectionName ship on the film
-  // documents.
-  let franchiseEntries: ReturnType<typeof buildFranchiseSitemapEntries> = [];
-  try {
-    franchiseEntries = buildFranchiseSitemapEntries(rawFilms);
-  } catch {
-    franchiseEntries = [];
-  }
-
-  for (const franchise of franchiseEntries) {
-    // Same canonical rule as the middleware and buildFranchiseCanonicalUrl.
-    items.push({
-      link: `${BASE_URL}${franchise.path}`,
-      title: franchise.name,
-      metaDescription: '',
-      type: 'Halaman',
-      // No real modification date is known for TMDB collections.
-      lastmod: '',
-      changefreq: 'weekly',
-      priority: '0.6',
-    });
-  }
-
-  // Popular people from TMDB. Best effort: the helper returns [] on any
-  // failure, so a TMDB problem only omits person URLs and never removes or
-  // reorders the static/article/film entries above.
-  let popularPeople: Array<{ id: number; name: string }> = [];
-  try {
-    popularPeople = await fetchPopularPeopleForSitemap(40);
-  } catch {
-    popularPeople = [];
-  }
-
-  for (const person of popularPeople) {
-    // Same canonical rule as the middleware and the build-time snapshot.
-    const slug = slugify(person.name);
-    items.push({
-      link: slug
-        ? `${BASE_URL}/person/${person.id}-${slug}`
-        : `${BASE_URL}/person/${person.id}`,
-      title: person.name,
-      metaDescription: '',
-      type: 'Halaman',
-      // No real modification date is known for TMDB people.
-      lastmod: '',
-      changefreq: 'weekly',
-      priority: '0.5',
     });
   }
 

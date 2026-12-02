@@ -3,9 +3,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getFirestore, collection, getDocs, terminate } from 'firebase/firestore';
-import { fetchPopularPeopleSitemapEntries } from './sitemap-people';
-import { buildFranchiseSitemapEntries } from '../src/lib/edge/franchiseMeta';
 import { buildAuthorSitemapEntries } from '../src/lib/edge/authorSitemap';
+import { hasFilmEditorialValue } from '../src/utils/filmIndexing';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,10 +92,8 @@ async function run() {
   // 1. Static Core Routes
   const entries: SitemapEntry[] = [
     { loc: `${baseUrl}/`, lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '1.0' },
-    { loc: `${baseUrl}/film-database`, lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '0.9' },
     { loc: `${baseUrl}/rekomendasi-film`, lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.8' },
     { loc: `${baseUrl}/komunitas`, lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '0.8' },
-    { loc: `${baseUrl}/people`, lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
     { loc: `${baseUrl}/panduan-leaderboard`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
     { loc: `${baseUrl}/panduan`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
     { loc: `${baseUrl}/tentang-kami`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
@@ -121,7 +118,6 @@ async function run() {
 
   const seenArticleSlugs = new Set<string>();
   const seenFilmSlugs = new Set<string>();
-  const filmsForFranchises: any[] = [];
   const publishedArticlesForAuthors: any[] = [];
   let articlesCount = 0;
   let filmsCount = 0;
@@ -203,14 +199,16 @@ async function run() {
       filmsSnap.forEach(docSnap => {
         const film = docSnap.data();
         const docId = docSnap.id;
+
+        // TMDB-derived pages stay out of the index unless the film has real
+        // editorial evidence (same predicate as the edge/client robots tag).
+        if (!hasFilmEditorialValue(film)) return;
+
         const slug = film.slug || slugify(film.title) || docId;
 
         if (!slug || seenFilmSlugs.has(slug)) return;
 
         seenFilmSlugs.add(slug);
-        // Keep the raw film data for the franchise grouping below; the
-        // client SDK returns collectionId/collectionName on the full docs.
-        filmsForFranchises.push(film);
         const lastmod = formatDateToYMD(film.updatedAt || film.createdAt, '');
         const entry: SitemapEntry = {
           loc: `${baseUrl}/film/${encodeURIComponent(slug)}`,
@@ -248,30 +246,7 @@ async function run() {
     }
   }
 
-  // 5. Popular people from TMDB (best effort). This runs outside the Firestore
-  // try/catch so a TMDB failure can never mark the build as offline fallback.
-  const peopleEntries = await fetchPopularPeopleSitemapEntries({ baseUrl });
-  entries.push(...peopleEntries);
-  const peopleCount = peopleEntries.length;
-  console.log(`[Sitemap Builder] Indexed ${peopleCount} popular people.`);
-
-  // 5b. Franchises grouped from the fetched films. Best effort: the helper
-  // never throws and only emits franchises with at least 2 catalog films
-  // (thin pages stay out of the sitemap). No extra TMDB call is needed:
-  // collectionId/collectionName ship on the film documents. The slug must
-  // match the edge canonical (/franchise/<id>-<slug>) exactly.
-  const franchiseEntries = buildFranchiseSitemapEntries(filmsForFranchises).map(
-    franchise => ({
-      loc: `${baseUrl}${franchise.path}`,
-      changefreq: 'weekly' as const,
-      priority: '0.6',
-    })
-  );
-  entries.push(...franchiseEntries);
-  const franchisesCount = franchiseEntries.length;
-  console.log(`[Sitemap Builder] Indexed ${franchisesCount} franchises.`);
-
-  // 6. Construct XML string with standard compliant tags & XML entity escaping
+  // 5. Construct XML string with standard compliant tags & XML entity escaping
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n';
   xml += '        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\n';
@@ -303,14 +278,14 @@ async function run() {
     const existingUrlCount = (existingContent.match(/<url>/g) || []).length;
     if (existingUrlCount > totalUrls) {
       console.warn(`[Sitemap Builder] WARNING: Firestore cannot be read (offline fallback). Existing ${sitemapDest} has ${existingUrlCount} URLs which is more than fallback generated ${totalUrls} URLs. Keeping existing sitemap file.`);
-      console.log(`[Sitemap Builder] Generated fallback counts: ${articlesCount} articles, ${filmsCount} films, ${peopleCount} people, ${franchisesCount} franchises, ${totalUrls} total URLs.`);
+      console.log(`[Sitemap Builder] Generated fallback counts: ${articlesCount} articles, ${filmsCount} films, ${totalUrls} total URLs.`);
       return;
     }
   }
 
   fs.writeFileSync(sitemapDest, xml, 'utf-8');
 
-  console.log(`[Sitemap Builder] Successfully wrote ${totalUrls} URLs (${articlesCount} articles, ${filmsCount} films, ${peopleCount} people, ${franchisesCount} franchises) to ${sitemapDest}`);
+  console.log(`[Sitemap Builder] Successfully wrote ${totalUrls} URLs (${articlesCount} articles, ${filmsCount} films) to ${sitemapDest}`);
 
 }
 

@@ -1,5 +1,6 @@
 import { collection, getDocs, Firestore } from 'firebase/firestore';
 import { slugify } from './slugify';
+import { hasFilmEditorialValue } from './filmIndexing';
 
 
 interface SitemapUrl {
@@ -29,7 +30,6 @@ export async function generateSitemapXml(db: Firestore): Promise<string> {
 
   const urls: SitemapUrl[] = [
     { loc: `${baseUrl}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
-    { loc: `${baseUrl}/film-database`, lastmod: today, changefreq: 'daily', priority: '0.9' },
     { loc: `${baseUrl}/rekomendasi-film`, lastmod: today, changefreq: 'weekly', priority: '0.8' },
     { loc: `${baseUrl}/komunitas`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${baseUrl}/panduan-leaderboard`, lastmod: today, changefreq: 'monthly', priority: '0.6' },
@@ -85,6 +85,8 @@ export async function generateSitemapXml(db: Firestore): Promise<string> {
     const filmsSnap = await getDocs(collection(db, 'films'));
     filmsSnap.forEach((doc) => {
       const data = doc.data();
+      // Only films with real editorial evidence are indexable.
+      if (!hasFilmEditorialValue(data)) return;
       if (data.title) {
         const filmSlug = data.slug || slugify(data.title) || doc.id;
         if (!filmSlug || seenFilmSlugs.has(filmSlug)) return;

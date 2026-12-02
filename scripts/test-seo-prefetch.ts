@@ -1156,10 +1156,12 @@ async function runSitemapChecks(): Promise<void> {
       typedDoc('films', 'film-no-date', {
         slug: { stringValue: 'film-no-date' },
         title: { stringValue: 'No Date Film' },
+        totalVotes: { integerValue: '3' },
       }),
       typedDoc('films', 'film-dated', {
         slug: { stringValue: 'film-dated' },
         title: { stringValue: 'Dated Film' },
+        totalVotes: { integerValue: '3' },
         updatedAt: { stringValue: '2026-10-22T08:00:00.000Z' },
       }),
       typedDoc(
@@ -1168,6 +1170,7 @@ async function runSitemapChecks(): Promise<void> {
         {
           slug: { stringValue: 'film-create-time' },
           title: { stringValue: 'Create Time Film' },
+          totalVotes: { integerValue: '3' },
         },
         // No createdAt field: the document-level REST createTime is the only
         // real date available and must be used as the fallback.
@@ -1257,6 +1260,8 @@ async function runSitemapChecks(): Promise<void> {
       'publishedAtTimestamp',
       'createdAt',
       'excerpt',
+      'totalVotes',
+      'criticVotes',
       'collectionId',
       'collectionName',
     ];
@@ -1370,7 +1375,10 @@ async function runSitemapChecks(): Promise<void> {
       )
     );
 
-    // Verify snapshot fallback on Firestore failure
+    // Verify snapshot fallback on Firestore failure: the committed snapshot
+    // carries the durable content (articles + static + categories) and is above
+    // the 100-URL validity floor, so the handler serves it with the short cache
+    // header. TMDB pages are absent from the snapshot.
     const fallbackRun = makeRes();
     const realWarn = console.warn;
     console.warn = () => {};
@@ -1380,12 +1388,21 @@ async function runSitemapChecks(): Promise<void> {
       }) as typeof fetch;
       await handleSitemapRequest({ url: '/api/sitemap', query: {} }, fallbackRun.res);
       const fallbackXml = fallbackRun.state.body;
+      const fallbackLocs = (fallbackXml.match(/<loc>/g) || []).length;
       check(
-        'sitemap fallback serves snapshot XML with stable static lastmod on Firestore failure',
+        'sitemap fallback serves the valid snapshot on Firestore failure',
         fallbackRun.state.status === 200 &&
-          (fallbackRun.state.headers['content-type'] || '').includes('application/xml') &&
           fallbackXml.includes('<urlset') &&
-          findUrlBlock(fallbackXml, 'https://www.sotoyfilm.my.id/').includes('<lastmod>2026-10-25</lastmod>')
+          fallbackLocs >= 100 &&
+          fallbackRun.state.headers['cache-control'] ===
+            'public, s-maxage=300, stale-while-revalidate=600' &&
+          findUrlBlock(fallbackXml, 'https://www.sotoyfilm.my.id/').includes(
+            '<lastmod>2026-10-25</lastmod>'
+          ) &&
+          !fallbackXml.includes('/person/') &&
+          !fallbackXml.includes('/franchise/') &&
+          !fallbackXml.includes('/people<') &&
+          !fallbackXml.includes('/film-database<')
       );
     } finally {
       console.warn = realWarn;

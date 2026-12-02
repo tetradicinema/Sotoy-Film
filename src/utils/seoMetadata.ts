@@ -654,6 +654,7 @@ export const STATIC_ROUTE_METADATA_CONFIG: Record<
       'Jelajahi ribuan ulasan, skor sotoy, sinopsis, dan kurasi film terbaik dunia dari Hollywood hingga sinema Indonesia.',
     keywords: ['database film', 'daftar film bioskop', 'rating film', 'skor sotoy', 'series terbaik'],
     type: 'website',
+    noindex: true,
   },
   '/rekomendasi-film': {
     title: 'Watch Next: Rekomendasi Film Sesuai Mood & Platform Streaming',
@@ -702,6 +703,7 @@ export const STATIC_ROUTE_METADATA_CONFIG: Record<
       'Daftar aktor, sutradara, dan kru film serta series yang sedang ramai dibicarakan minggu ini, lengkap dengan biografi dan filmografi.',
     keywords: ['orang populer', 'aktor', 'sutradara', 'kru film', 'biografi', 'filmografi'],
     type: 'website',
+    noindex: true,
   },
   '/kategori/movies': {
     title: 'Kategori Film & Sinema Dunia',

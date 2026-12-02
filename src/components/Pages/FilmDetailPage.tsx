@@ -36,6 +36,7 @@ import { SEOHead } from '../SEO/SEOHead';
 import { createMovieSchemaFromFilm, generateBreadcrumbSchema } from '../../utils/schemaHelpers';
 import { buildFilmBreadcrumbs, toSchemaItems } from '../../utils/breadcrumbs';
 import { slugify } from '../../utils/slugify';
+import { hasFilmEditorialValue } from '../../utils/filmIndexing';
 import { buildPersonPath } from '../../utils/personHelpers';
 import { DEFAULT_AVATAR, DEFAULT_POSTER, DEFAULT_COVER } from '../../data/mockData';
 import { formatRelativeTime, formatFullDateTime } from '../../utils/formatRelativeTime';
@@ -518,6 +519,7 @@ export const FilmDetailPage: React.FC = () => {
         type="video.movie"
         film={film}
         keywords={[film.title, film.director, 'skor sotoy', 'ulasan film', ...(film.genres || [])]}
+        robots={hasFilmEditorialValue(film) ? undefined : 'noindex, follow'}
         schema={[breadcrumbSchema, movieSchema]}
       />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">

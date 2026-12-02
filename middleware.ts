@@ -29,6 +29,7 @@ import {
   parseFranchiseRouteId,
 } from './src/lib/edge/franchiseMeta.js';
 import { buildRouteMetadata, buildUserMetadata, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
+import { hasFilmEditorialValue } from './src/utils/filmIndexing.js';
 import type { User } from './src/types/index.js';
 import { resolveAggregateRating } from './src/utils/aggregateRating.js';
 import { pickArticleIsoDate } from './src/lib/edge/isoDate.js';
@@ -713,6 +714,7 @@ export default async function middleware(request: Request): Promise<Response> {
         type: personMeta.ogType,
         imageAlt: person.name,
         locale: 'id_ID',
+        robots: 'noindex, follow',
         schemaJson: personMeta.schema,
       });
 
@@ -722,7 +724,7 @@ export default async function middleware(request: Request): Promise<Response> {
         status: 200,
         headers: {
           'content-type': 'text/html; charset=utf-8',
-          'x-robots-tag': 'all',
+          'x-robots-tag': 'noindex, follow',
           'cache-control': 'public, s-maxage=60, stale-while-revalidate=300',
         },
       });
@@ -731,8 +733,8 @@ export default async function middleware(request: Request): Promise<Response> {
     // 3c. Franchise pages (/franchise/:id-slug) are backed by the TMDB
     // collection endpoint, not Firestore. Any failure (invalid id, missing
     // key, timeout, TMDB 404, zero usable parts) falls through so the SPA
-    // still renders normally. Whether a franchise is too thin to index is
-    // decided by the sitemap and the client noindex in FranchisePage.
+    // still renders normally. Franchise pages are TMDB mirrors and are always
+    // noindex, follow, matching the client page and the sitemap.
     const franchiseMatch = /^\/franchise\/([^/]+)\/?$/.exec(pathname);
     if (franchiseMatch) {
       const franchiseId = parseFranchiseRouteId(franchiseMatch[1]);
@@ -760,6 +762,7 @@ export default async function middleware(request: Request): Promise<Response> {
         type: franchiseMeta.ogType,
         imageAlt: franchise.name,
         locale: 'id_ID',
+        robots: 'noindex, follow',
         schemaJson: franchiseMeta.schema,
       });
 
@@ -772,7 +775,7 @@ export default async function middleware(request: Request): Promise<Response> {
         status: 200,
         headers: {
           'content-type': 'text/html; charset=utf-8',
-          'x-robots-tag': 'all',
+          'x-robots-tag': 'noindex, follow',
           'cache-control': 'public, s-maxage=60, stale-while-revalidate=300',
         },
       });
@@ -834,6 +837,14 @@ export default async function middleware(request: Request): Promise<Response> {
     // The resolver has already merged the full document (when available) and
     // re-checked publication status on the merged result.
     const data = resolved.data;
+
+    // Films are TMDB-derived and noindex by default. Only a film with real
+    // editorial evidence (critic ratings or enough community votes) stays
+    // indexable; season subpages never do. Article pages are untouched.
+    const filmRobots =
+      collection === 'films' && (filmSubpath !== null || !hasFilmEditorialValue(data))
+        ? 'noindex, follow'
+        : undefined;
 
     // Articles have exactly one canonical path segment: the document slug, or
     // the document id when no slug exists (the same rule as
@@ -983,7 +994,7 @@ export default async function middleware(request: Request): Promise<Response> {
       // Season subpages render no Movie/TVSeries JSON-LD on the client, so
       // keep the bot block out of Helmet's ownership instead of losing it.
       preserveSchemaOnHydration: Boolean(filmSubpath),
-      robots: filmSubpath ? 'noindex, follow' : undefined,
+      robots: filmRobots,
     });
 
     const bodyHtml =
@@ -1002,7 +1013,7 @@ export default async function middleware(request: Request): Promise<Response> {
       status: 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
-        'x-robots-tag': filmSubpath ? 'noindex, follow' : 'all',
+        'x-robots-tag': filmRobots ?? 'all',
         'cache-control': 'public, s-maxage=60, stale-while-revalidate=300',
       },
     });

@@ -635,6 +635,7 @@ export const PersonPage: React.FC = () => {
         imageAlt={person.name}
         canonicalUrl={canonicalUrl}
         type="website"
+        robots="noindex, follow"
         schema={personSchema}
       />
 
