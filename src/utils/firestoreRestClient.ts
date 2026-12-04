@@ -16,6 +16,8 @@ import {
 } from '../lib/edge/firestoreRest';
 import { normalizeFilmType } from './filmType';
 import { normalizeArticleCategory } from './articleCategory';
+import { normalizeCategorySlug } from '../content/categoryPages';
+import { isArticleCounted } from './categoryIndexing';
 
 export type RestCollection = 'films' | 'articles';
 
@@ -24,6 +26,8 @@ const MAX_REST_PAGES = 5;
 const REST_TIMEOUT_MS = 15000;
 const MAX_REST_ARTICLES = 50;
 const MAX_REST_FEATURED_ARTICLES = 50;
+/** A single hub is small; 500 leaves headroom while bounding the read. */
+const MAX_CATEGORY_ARTICLES = 500;
 
 /**
  * Article list projection: the fields the homepage renders, plus `slug`,
@@ -232,6 +236,93 @@ export async function fetchCollectionViaRest(
   }
 
   return documents;
+}
+
+/**
+ * Legacy raw values still found in old Firestore documents for a canonical hub.
+ * `normalizeCategorySlug()` maps these to the canonical slug; the query has to
+ * ask for the raw value because Firestore compares stored strings exactly.
+ */
+export const LEGACY_CATEGORY_QUERY_VALUES: Record<string, readonly string[]> = {
+  animation: ['anime', 'animasi'],
+};
+
+/** Category values to query for a hub, canonical first and legacy aliases after. */
+export function getCategoryQueryValues(hub: string): string[] {
+  const normalized = normalizeCategorySlug(hub);
+  if (!normalized) return [];
+  const legacy = LEGACY_CATEGORY_QUERY_VALUES[normalized] ?? [];
+  return Array.from(new Set([normalized, ...legacy]));
+}
+
+/**
+ * Reads every published article in one hub (and all of its sub-categories) for
+ * the React category page. Unlike `fetchCollectionViaRest('articles')`, this is
+ * not capped to the newest 50: the category page needs the full hub so pills,
+ * counts and the client robots decision match the edge and the sitemap.
+ *
+ * The query has no `orderBy` (so no composite index is needed) and includes the
+ * legacy anime/animasi raw values. Results are filtered with the shared
+ * `isArticleCounted` rule and sorted newest-first in JavaScript.
+ *
+ * Returns `null` when the read itself failed, `[]` when the query succeeded but
+ * the hub has no published articles. This distinction lets the UI fail open on
+ * a data outage instead of claiming the category is empty.
+ */
+export async function fetchCategoryArticlesViaRest(
+  hub: string
+): Promise<Article[] | null> {
+  const normalizedHub = normalizeCategorySlug(hub);
+  if (!normalizedHub) return [];
+
+  const filterValues = getCategoryQueryValues(normalizedHub);
+  if (filterValues.length === 0) return [];
+
+  const endpoint = `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${encodeURIComponent(FIRESTORE_API_KEY)}`;
+  const results = await fetchRestPage(endpoint, {
+    structuredQuery: {
+      from: [{ collectionId: 'articles' }],
+      select: { fields: ARTICLE_LIST_FIELDS.map(fieldPath => ({ fieldPath })) },
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'category' },
+          op: 'IN',
+          value: {
+            arrayValue: {
+              values: filterValues.map(value => ({ stringValue: value })),
+            },
+          },
+        },
+      },
+      limit: MAX_CATEGORY_ARTICLES,
+    },
+  });
+
+  if (!results) return null;
+
+  const byId = new Map<string, Article>();
+  for (const entry of results) {
+    if (!entry || !entry.document) continue;
+
+    const parsed = parseFirestoreFields(entry.document);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+
+    if (!parsed.id && typeof entry.document?.name === 'string') {
+      const docId = entry.document.name.split('/').pop();
+      if (docId) parsed.id = docId;
+    }
+
+    // Same draft/trash/scheduled rule as the edge counter. A legacy document
+    // whose stored category is an alias must still belong to this canonical hub.
+    if (!isArticleCounted(parsed)) continue;
+    if (normalizeCategorySlug(parsed.category) !== normalizedHub) continue;
+
+    // Single-document normalisation: never applies the newest-50 list cap.
+    const article = normalizeRestArticle(parsed);
+    if (article) byId.set(article.id, article);
+  }
+
+  return Array.from(byId.values()).sort((a, b) => getArticleTime(b) - getArticleTime(a));
 }
 
 /** Last-resort id lookup for hand-built documents used in tests. */

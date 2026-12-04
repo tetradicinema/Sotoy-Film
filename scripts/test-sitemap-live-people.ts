@@ -57,6 +57,7 @@ const ARTICLE_DOCS = [
       slug: 'live-article-one',
       title: 'Live Article One',
       status: 'published',
+      category: 'movies',
       updatedAt: '2026-10-20T00:00:00.000Z',
     },
   },
@@ -67,7 +68,20 @@ const ARTICLE_DOCS = [
       slug: 'live-article-two',
       title: 'Live Article Two',
       status: 'published',
+      category: 'movies',
       updatedAt: '2026-10-21T00:00:00.000Z',
+    },
+  },
+  {
+    id: 'live-article-three',
+    fields: {
+      id: 'live-article-three',
+      slug: 'live-article-three',
+      title: 'Live Article Three',
+      status: 'published',
+      category: 'movies',
+      subCategory: 'reviews',
+      updatedAt: '2026-10-22T00:00:00.000Z',
     },
   },
   {
@@ -77,6 +91,7 @@ const ARTICLE_DOCS = [
       slug: 'live-article-draft',
       title: 'Live Article Draft',
       status: 'draft',
+      category: 'movies',
       updatedAt: '2026-10-22T00:00:00.000Z',
     },
   },
@@ -118,13 +133,20 @@ const FILM_DOCS = [
 const expectedContentLocs = [
   `${BASE_URL}/artikel/live-article-one`,
   `${BASE_URL}/artikel/live-article-two`,
+  `${BASE_URL}/artikel/live-article-three`,
   `${BASE_URL}/film/live-film-one`,
   `${BASE_URL}/film/live-film-two`,
 ];
 
-/** 12 base static routes + 5 categories = 17 (no /film-database, no /people). */
-const STATIC_COUNT = 17;
-const EXPECTED_COUNT = STATIC_COUNT + expectedContentLocs.length; // 21
+/**
+ * 11 base static routes (no /film-database, no /people, no /panduan), plus the
+ * only indexable category hub: movies has 3 published articles. Every other
+ * hub has 0, and movies/reviews has 1 < 3, so they stay out.
+ */
+const STATIC_COUNT = 11;
+const EXPECTED_CATEGORY_COUNT = 1;
+const EXPECTED_COUNT =
+  STATIC_COUNT + EXPECTED_CATEGORY_COUNT + expectedContentLocs.length; // 17
 
 const encodeFields = (fields: Record<string, string>) =>
   Object.fromEntries(
@@ -380,6 +402,22 @@ const runTests = async () => {
   assert(
     successLocs.includes(`${BASE_URL}/pedoman-redaksi`),
     'success: includes /pedoman-redaksi'
+  );
+  assert(
+    !successLocs.includes(`${BASE_URL}/panduan`),
+    'success: excludes the noindex /panduan page'
+  );
+  assert(
+    successLocs.includes(`${BASE_URL}/kategori/movies`),
+    'success: includes a hub with 3 published articles'
+  );
+  assert(
+    !successLocs.includes(`${BASE_URL}/kategori/series`),
+    'success: excludes an empty hub'
+  );
+  assert(
+    !successLocs.includes(`${BASE_URL}/kategori/movies/reviews`),
+    'success: excludes a sub-category below 3 published articles'
   );
   assertEquals(
     successLocs.length,

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Film,
@@ -12,6 +12,9 @@ import {
   Filter,
   ArrowRight,
   ChevronRight,
+  Search,
+  ArrowLeft,
+  AlertCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { MainCategory, SubCategory } from '../../types';
@@ -22,26 +25,82 @@ import { SEOHead } from '../SEO/SEOHead';
 import { generateBreadcrumbSchema } from '../../utils/schemaHelpers';
 import { buildCategoryBreadcrumbs, toSchemaItems } from '../../utils/breadcrumbs';
 import { normalizeArticleCategory } from '../../utils/articleCategory';
+import {
+  getCategoryContent,
+  normalizeCategorySlug,
+} from '../../content/categoryPages';
+import {
+  countArticlesByCategory,
+  resolveClientCategoryRobots,
+} from '../../utils/categoryIndexing';
+import { useCategoryArticles } from '../../hooks/useCategoryArticles';
 import { BreadcrumbNavigation } from '../Navigation/BreadcrumbNavigation';
 import { ArticleListSkeleton } from '../Skeletons';
 
 export const CategoryPage: React.FC = () => {
   const {
-    activeCategory,
-    activeSubCategory,
     publishedArticles,
-    isLoadingArticles,
     navigateTo,
+    goBack,
   } = useApp();
 
   const { name, subCategory } = useParams<{ name?: string; subCategory?: string }>();
-  const normalizedName = (normalizeArticleCategory(name) || '').toLowerCase();
-  const knownCategories: MainCategory[] = ['movies', 'series', 'animation', 'cinema-gear', 'film-studies'];
-  const validCategory: MainCategory = knownCategories.includes(normalizedName as MainCategory)
-    ? (normalizedName as MainCategory)
-    : activeCategory || 'movies';
-  const currentCategory: MainCategory = validCategory;
-  const currentSubCategory: SubCategory | undefined = (subCategory as SubCategory) || activeSubCategory;
+
+  // The shared content module is the source of truth for the display name,
+  // title, description and hub intro. An unknown hub or sub-category returns
+  // null and renders the not-found state instead of silently falling back to
+  // Movies.
+  const content = getCategoryContent(name, subCategory);
+  const normalizedName = normalizeCategorySlug(name);
+  const currentCategory = (content?.hubSlug ||
+    normalizedName ||
+    'movies') as MainCategory;
+  const currentSubCategory = (content?.subCategorySlug || undefined) as
+    | SubCategory
+    | undefined;
+
+  // The hook reads the whole hub (not the newest-50 public list). An unknown
+  // category passes null so the 404 path never needs article data.
+  const { articles: categoryArticles, status: categoryStatus } = useCategoryArticles(
+    content ? currentCategory : null
+  );
+
+  // The edge injects its category robots tag as a non-Helmet tag (no data-rh).
+  // When present, the edge already made this page noindex; suppressing the
+  // client copy prevents a duplicate tag after hydration.
+  const edgeRobotsTagPresent = useMemo(
+    () =>
+      typeof document !== 'undefined' &&
+      Boolean(document.querySelector('meta[name="robots"]:not([data-rh])')),
+    []
+  );
+
+  // Full hub data drives counts once the hook is ready. While loading or after
+  // an error the truncated public list is only a display fallback; the robots
+  // decision below stays fail-open until the full counts are available.
+  const sourceArticles =
+    categoryStatus === 'ready' ? categoryArticles : publishedArticles;
+
+  // Counts drive both the visible pill numbers and the indexability decision,
+  // so the client and the edge always agree on the same published-article data.
+  const categoryCounts = useMemo(
+    () => countArticlesByCategory(sourceArticles, normalizeCategorySlug),
+    [sourceArticles]
+  );
+
+  const hubCount = categoryCounts.hubs[currentCategory] || 0;
+  const subCount = currentSubCategory
+    ? categoryCounts.subs[`${currentCategory}/${currentSubCategory}`] || 0
+    : 0;
+
+  // The edge passes the raw lookup value to resolveCategoryIndexing, so a
+  // missing key (a sub-category with zero articles) is treated as "count
+  // unavailable" and fails open. Mirror that exactly; only the displayed pill
+  // numbers below coerce the missing value to zero.
+  const hubCountForRobots = categoryCounts.hubs[currentCategory];
+  const subCountForRobots = currentSubCategory
+    ? categoryCounts.subs[`${currentCategory}/${currentSubCategory}`]
+    : undefined;
 
   // Category visual metadata
   const categoryMetadata: Record<
@@ -111,11 +170,70 @@ export const CategoryPage: React.FC = () => {
     },
   };
 
+  if (!content) {
+    return (
+      <>
+        <SEOHead
+          title="Kategori tidak ditemukan - Sotoy Film"
+          description="Kategori yang Anda cari tidak tersedia di Sotoy Film."
+          robots="noindex, follow"
+        />
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24">
+          <div
+            className="bg-[#171717] border border-slate-800 rounded-3xl p-8 sm:p-12 text-center shadow-xl"
+            role="status"
+          >
+            <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center border bg-slate-900 border-slate-800 text-slate-400">
+              <AlertCircle className="w-8 h-8" />
+            </div>
+
+            <h1 className="mt-6 text-2xl sm:text-3xl font-black text-white">
+              Kategori tidak ditemukan
+            </h1>
+            <p className="mt-3 text-sm text-slate-400 leading-relaxed max-w-md mx-auto">
+              Kategori atau sub-kategori yang Anda cari tidak tersedia atau sudah
+              dipindahkan.
+            </p>
+
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigateTo('home')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FF2E7E] hover:bg-[#e0266e] text-white text-sm font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E7E]"
+              >
+                <Search className="w-4 h-4" />
+                Ke Beranda
+              </button>
+
+              <button
+                type="button"
+                onClick={goBack}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 text-sm font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E7E]"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Kembali
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   const meta = categoryMetadata[currentCategory];
   const Icon = meta.icon;
+  // Derive robots only from full counts (`ready`). Loading/error returns
+  // undefined, so the client can never contradict the edge decision.
+  const clientRobots = resolveClientCategoryRobots({
+    status: categoryStatus,
+    isHub: !currentSubCategory,
+    hubCount,
+    subCount,
+  });
+  const robots = clientRobots && !edgeRobotsTagPresent ? clientRobots : undefined;
 
-  // Filter articles by category and active subcategory
-  const filteredArticles = publishedArticles.filter(a => {
+  // The hook returns the whole hub; sub-category pages narrow it in place.
+  const filteredArticles = sourceArticles.filter(a => {
     if (normalizeArticleCategory(a.category) !== currentCategory) return false;
     if (currentSubCategory && a.subCategory !== currentSubCategory) return false;
     return true;
@@ -131,11 +249,12 @@ export const CategoryPage: React.FC = () => {
   return (
     <div className="min-h-screen py-8">
       <SEOHead
-        title={currentSubCategory ? `${meta.title} - ${currentSubCategory.toUpperCase()}` : meta.title}
-        description={meta.subtitle}
+        title={content.title}
+        description={content.description}
         url={seoUrl}
         type="website"
-        keywords={['sotoy film', meta.title, currentCategory, currentSubCategory || '']}
+        robots={robots}
+        keywords={['sotoy film', content.displayName, currentCategory, currentSubCategory || '']}
         schema={breadcrumbSchema}
       />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
@@ -155,11 +274,25 @@ export const CategoryPage: React.FC = () => {
 
           <div className="max-w-3xl relative z-10">
             <h1 className="font-display font-black text-3xl sm:text-5xl text-white tracking-tight mb-3">
-              {meta.title}
+              {content.displayName}
             </h1>
             <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
               {meta.subtitle}
             </p>
+
+            {/* Hub intro copy lives only on hub pages, matching the edge body. */}
+            {!currentSubCategory && content.intro.length > 0 && (
+              <div className="mt-4 space-y-3">
+                {content.intro.map((paragraph, index) => (
+                  <p
+                    key={index}
+                    className="text-slate-400 text-sm sm:text-base leading-relaxed"
+                  >
+                    {paragraph}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Subcategories Filter Pills */}
@@ -168,19 +301,17 @@ export const CategoryPage: React.FC = () => {
               id="cat-subcat-all"
               to={buildCategoryPath(currentCategory)}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                !activeSubCategory
+                !currentSubCategory
                   ? 'bg-white text-slate-950 shadow-md font-black'
                   : 'bg-slate-900/80 text-slate-400 hover:text-white border border-slate-800'
               }`}
             >
-              Semua ({publishedArticles.filter(a => normalizeArticleCategory(a.category) === currentCategory).length})
+              Semua ({hubCount})
             </SmartLink>
 
             {meta.allSubCategories.map(sub => {
-              const isCurrent = activeSubCategory === sub.id;
-              const count = publishedArticles.filter(
-                a => normalizeArticleCategory(a.category) === currentCategory && a.subCategory === sub.id
-              ).length;
+              const isCurrent = currentSubCategory === sub.id;
+              const count = categoryCounts.subs[`${currentCategory}/${sub.id}`] || 0;
 
               return (
                 <SmartLink
@@ -209,7 +340,7 @@ export const CategoryPage: React.FC = () => {
         <AdBannerSlot variant="leaderboard" />
 
         {/* Articles Grid for this category */}
-        {isLoadingArticles && publishedArticles.length === 0 ? (
+        {categoryStatus === 'loading' && filteredArticles.length === 0 ? (
           <ArticleListSkeleton count={6} showHeroBanner={false} />
         ) : filteredArticles.length === 0 ? (
           <div className="text-center py-16 bg-[#171717] rounded-3xl border border-slate-800">

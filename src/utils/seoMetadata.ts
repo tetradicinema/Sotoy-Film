@@ -9,6 +9,7 @@
 
 import type { FilmItem, Article, BuzzPost, User } from '../types';
 import { pickArticleIsoDate } from '../lib/edge/isoDate.js';
+import { getCategoryContent } from '../content/categoryPages.js';
 
 export interface OpenGraphTags {
   'og:title': string;
@@ -421,17 +422,23 @@ export function buildCategoryMetadata(
   subCategoryName?: string,
   options: MetadataOptions = {}
 ): CompletePageMetadata {
+  // The shared module is the single source of truth for category titles,
+  // descriptions and hub intros. The React page, the edge bot body and this
+  // resolver all read the same copy.
+  const content = getCategoryContent(categoryName, subCategoryName);
   const cat = formatSlugToTitle(categoryName);
   const sub = subCategoryName ? formatSlugToTitle(subCategoryName) : null;
 
-  const rawTitle = sub
-    ? `${sub} (${cat}) - Kategori Sinema & Pop Culture`
-    : `${cat} - Kategori Sinema & Pop Culture`;
-  const finalTitle = formatBrandedTitle(rawTitle);
+  const rawTitle = content
+    ? content.title
+    : sub
+      ? `${sub} (${cat}) - Kategori`
+      : `${cat} - Kategori`;
+  const finalTitle = content ? content.title : formatBrandedTitle(rawTitle);
 
-  const description = sub
-    ? `Daftar ulasan, berita, dan kurasi ${sub} dalam kategori ${cat} di ${SITE_NAME}.`
-    : `Jelajahi ulasan, rekomendasi tontonan, dan berita terbaru seputar ${cat} di ${SITE_NAME}.`;
+  const description = content
+    ? content.description
+    : `Kategori ${cat} di ${SITE_NAME} tidak ditemukan.`;
 
   const fallbackUrl = sub
     ? `${DEFAULT_BASE_URL}/kategori/${categoryName}/${subCategoryName}`
@@ -442,7 +449,9 @@ export function buildCategoryMetadata(
   const primaryImage = resolveAbsoluteUrl(DEFAULT_IMAGE, finalUrl);
   const imageMime = getImageMimeType(primaryImage);
 
-  const keywords = [cat, ...(sub ? [sub] : []), 'kategori film', 'ulasan sinema', 'sotoy film'];
+  const keywords = content
+    ? [content.displayName, content.hubSlug, 'kategori film', 'ulasan sinema', 'sotoy film']
+    : [cat, ...(sub ? [sub] : []), 'kategori film', 'ulasan sinema', 'sotoy film'];
 
   const openGraph: OpenGraphTags = {
     'og:site_name': SITE_NAME,
@@ -482,6 +491,7 @@ export function buildCategoryMetadata(
     imageWidth: '1200',
     imageHeight: '630',
     imageMimeType: imageMime,
+    noindex: content ? undefined : true,
     openGraph,
     twitter,
     ...options.overrides,
@@ -705,41 +715,9 @@ export const STATIC_ROUTE_METADATA_CONFIG: Record<
     type: 'website',
     noindex: true,
   },
-  '/kategori/movies': {
-    title: 'Kategori Film & Sinema Dunia',
-    description:
-      'Berita terbaru, ulasan mendalam, dan daftar rekomendasi film layar lebar terpopuler dari berbagai genre.',
-    keywords: ['film bioskop', 'sinema hollywood', 'film indonesia', 'ulasan movie'],
-    type: 'website',
-  },
-  '/kategori/series': {
-    title: 'Serial TV & Web Series Populer',
-    description:
-      'Ulasan episode, breakdown teori cerita, dan rekomendasi serial TV terbaik dari platform streaming favorit.',
-    keywords: ['series terbaik', 'netflix series', 'serial tv', 'drama series'],
-    type: 'website',
-  },
-  '/kategori/animation': {
-    title: 'Animation Populer & Rekomendasi Musiman',
-    description:
-      'Berita animation terbaru, review film animation Jepang, dan daftar tontonan wajib bagi para pecinta animation.',
-    keywords: ['animation terbaru', 'rekomendasi anime', 'film anime', 'anime terbaru'],
-    type: 'website',
-  },
-  '/kategori/cinema-gear': {
-    title: 'Cinema Gear & Review Perlengkapan Kamera',
-    description:
-      'Ulasan kamera sinema, lensa, lighting, audio lapangan, dan perlengkapan produksi film profesional.',
-    keywords: ['kamera sinema', 'lensa kamera', 'cinema gear', 'peralatan shooting'],
-    type: 'website',
-  },
-  '/kategori/film-studies': {
-    title: 'Film Studies & Analisis Sinematografi',
-    description:
-      'Eksplorasi estetika sinema, analisis penyutradaraan, struktur naskah, dan studi film mendalam.',
-    keywords: ['film studies', 'analisis film', 'sinematografi', 'teori film', 'penyutradaraan'],
-    type: 'website',
-  },
+  // Category hubs and sub-categories are resolved dynamically from
+  // src/content/categoryPages.ts (see buildCategoryMetadata); keeping a static
+  // copy here would silently override the shared title/description.
   '/tulis-artikel': {
     title: 'Tulis Artikel & Publikasikan Ulasan Film',
     description:
@@ -871,6 +849,9 @@ export const STATIC_ROUTE_METADATA_CONFIG: Record<
     title: 'Panduan & FAQ Sotoy Film',
     description: 'Panduan lengkap memakai Sotoy Film: cara menilai film dengan Skor Sotoy, menulis review, ikut komunitas Buzz, dan jawaban pertanyaan yang sering diajukan.',
     type: 'website',
+    // Kept reachable for humans, but it is a utility/FAQ page, not editorial
+    // content. Both the meta tag and X-Robots-Tag must say noindex.
+    noindex: true,
   },
   '/guide': {
     title: 'Panduan & FAQ Sotoy Film',

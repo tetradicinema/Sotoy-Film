@@ -15,6 +15,15 @@
       ]
     },
     {
+      "source": "/panduan",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, follow"
+        }
+      ]
+    },
+    {
       "source": "/buzz/:path*",
       "headers": [
         {
@@ -60,7 +69,9 @@
     { "source": "/category/anime", "destination": "/kategori/animation", "permanent": true },
     { "source": "/category/anime/:path*", "destination": "/kategori/animation/:path*", "permanent": true },
     { "source": "/category/animasi", "destination": "/kategori/animation", "permanent": true },
-    { "source": "/category/animasi/:path*", "destination": "/kategori/animation/:path*", "permanent": true }
+    { "source": "/category/animasi/:path*", "destination": "/kategori/animation/:path*", "permanent": true },
+    { "source": "/category/:path*", "destination": "/kategori/:path*", "permanent": true },
+    { "source": "/business-inquiries", "destination": "/kontak-bisnis", "permanent": true }
   ],
   "rewrites": [
     { "source": "/sitemap.xml", "destination": "/api/sitemap" },

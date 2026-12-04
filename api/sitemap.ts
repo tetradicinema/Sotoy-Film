@@ -11,12 +11,18 @@ import {
 import { slugify } from '../src/utils/slugify.js';
 import { hasFilmEditorialValue } from '../src/utils/filmIndexing.js';
 import { buildAuthorSitemapEntries } from '../src/lib/edge/authorSitemap.js';
+import { getStaticPageLastmod } from '../src/content/siteLastmod.js';
+import {
+  CATEGORY_CONTENT,
+  CATEGORY_SLUGS,
+  normalizeCategorySlug,
+} from '../src/content/categoryPages.js';
+import {
+  countArticlesByCategory,
+  selectIndexableCategories,
+} from '../src/utils/categoryIndexing.js';
 
 const BASE_URL = 'https://www.sotoyfilm.my.id';
-
-// Static pages are not regenerated on a schedule; keep a single stable lastmod
-// so crawlers do not see a fake "changed today" signal on every request.
-const STATIC_LASTMOD = '2026-10-25';
 
 /**
  * Only fields required to build sitemap URLs and dates. Article bodies,
@@ -34,6 +40,10 @@ const SITEMAP_SELECT_FIELDS = [
   'publishedAtTimestamp',
   'createdAt',
   'excerpt',
+  // Category hubs/sub-pages are only emitted when their published-article
+  // counts pass the shared indexing threshold.
+  'category',
+  'subCategory',
   // Editorial-evidence counters: a film URL only enters the sitemap when one
   // of these shows real Sotoy ratings (see src/utils/filmIndexing.ts).
   'totalVotes',
@@ -101,25 +111,38 @@ function formatDateToYMD(val: any, fallbackDate: string): string {
   return fallbackDate;
 }
 
+function staticItem(
+  path: string,
+  title: string,
+  changefreq: string,
+  priority: string
+): SitemapItem {
+  return {
+    link: `${BASE_URL}${path}`,
+    title,
+    metaDescription: '',
+    type: 'Halaman',
+    lastmod: getStaticPageLastmod(path),
+    changefreq,
+    priority,
+  };
+}
+
 function getStaticItems(): SitemapItem[] {
+  // Category hubs/sub-pages are appended after the article scan so they can be
+  // filtered by real published counts and use the newest article date.
   return [
-    { link: `${BASE_URL}/`, title: 'Sotoy Film - Beranda', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '1.0' },
-    { link: `${BASE_URL}/rekomendasi-film`, title: 'Rekomendasi Film', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.8' },
-    { link: `${BASE_URL}/komunitas`, title: 'Komunitas', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '0.8' },
-    { link: `${BASE_URL}/panduan-leaderboard`, title: 'Panduan Leaderboard', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
-    { link: `${BASE_URL}/panduan`, title: 'Panduan & FAQ', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
-    { link: `${BASE_URL}/tentang-kami`, title: 'Tentang Kami', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/pedoman-redaksi`, title: 'Pedoman Redaksi', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/kebijakan-privasi`, title: 'Kebijakan Privasi', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/syarat-ketentuan`, title: 'Syarat & Ketentuan', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/kontak-bisnis`, title: 'Kontak Bisnis', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/gabung-kritikus`, title: 'Gabung Kritikus', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/kriteria-kritikus`, title: 'Kriteria Kritikus', metaDescription: '', type: 'Halaman', lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { link: `${BASE_URL}/kategori/movies`, title: 'Kategori Movies', metaDescription: '', type: 'Kategori', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
-    { link: `${BASE_URL}/kategori/series`, title: 'Kategori Series', metaDescription: '', type: 'Kategori', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
-    { link: `${BASE_URL}/kategori/animation`, title: 'Kategori Animation', metaDescription: '', type: 'Kategori', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
-    { link: `${BASE_URL}/kategori/cinema-gear`, title: 'Kategori Cinema Gear', metaDescription: '', type: 'Kategori', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
-    { link: `${BASE_URL}/kategori/film-studies`, title: 'Kategori Film Studies', metaDescription: '', type: 'Kategori', lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.7' },
+    staticItem('/', 'Sotoy Film - Beranda', 'daily', '1.0'),
+    staticItem('/rekomendasi-film', 'Rekomendasi Film', 'weekly', '0.8'),
+    staticItem('/komunitas', 'Komunitas', 'daily', '0.8'),
+    staticItem('/panduan-leaderboard', 'Panduan Leaderboard', 'monthly', '0.6'),
+    staticItem('/tentang-kami', 'Tentang Kami', 'monthly', '0.5'),
+    staticItem('/pedoman-redaksi', 'Pedoman Redaksi', 'monthly', '0.5'),
+    staticItem('/kebijakan-privasi', 'Kebijakan Privasi', 'monthly', '0.5'),
+    staticItem('/syarat-ketentuan', 'Syarat & Ketentuan', 'monthly', '0.5'),
+    staticItem('/kontak-bisnis', 'Kontak Bisnis', 'monthly', '0.5'),
+    staticItem('/gabung-kritikus', 'Gabung Kritikus', 'monthly', '0.5'),
+    staticItem('/kriteria-kritikus', 'Kriteria Kritikus', 'monthly', '0.5'),
   ];
 }
 
@@ -348,6 +371,78 @@ async function fetchAllCollectionDocs(collectionId: 'articles' | 'films'): Promi
   return allDocs;
 }
 
+/**
+ * Builds hub/sub-category entries only for pages that pass the shared
+ * indexability threshold. The lastmod is the newest published article date in
+ * that category, never a synthetic "today" value.
+ */
+function buildCategorySitemapItems(rawArticles: any[]): SitemapItem[] {
+  const counts = countArticlesByCategory(rawArticles, normalizeCategorySlug);
+  // This builder only runs after a successful article read; a failed read
+  // falls back to the committed snapshot, which is the fail-open path.
+  const selection = selectIndexableCategories(counts, CATEGORY_SLUGS, true);
+  const lastmods: Record<string, string> = {};
+
+  for (const article of rawArticles) {
+    if (!isArticlePublished(article)) continue;
+    const hub = normalizeCategorySlug(article.category);
+    if (!hub) continue;
+
+    const sub =
+      typeof article.subCategory === 'string'
+        ? article.subCategory.trim().toLowerCase()
+        : '';
+    const date = formatDateToYMD(
+      article.updatedAt ||
+        article.publishedAtTimestamp ||
+        article.publishedAt ||
+        article.createdAt,
+      ''
+    );
+    if (!date) continue;
+
+    const keys = sub ? [hub, `${hub}/${sub}`] : [hub];
+    for (const key of keys) {
+      if (!lastmods[key] || date > lastmods[key]) lastmods[key] = date;
+    }
+  }
+
+  const items: SitemapItem[] = [];
+
+  for (const hub of selection.hubs) {
+    const hubContent = CATEGORY_CONTENT[hub];
+    if (!hubContent) continue;
+
+    items.push({
+      link: `${BASE_URL}/kategori/${hub}`,
+      title: `Kategori ${hubContent.displayName}`,
+      metaDescription: '',
+      type: 'Kategori',
+      lastmod: lastmods[hub] || '',
+      changefreq: 'weekly',
+      priority: '0.7',
+    });
+
+    for (const sub of selection.subs[hub] || []) {
+      const key = `${hub}/${sub}`;
+      const subContent = CATEGORY_CONTENT[key];
+      if (!subContent) continue;
+
+      items.push({
+        link: `${BASE_URL}/kategori/${hub}/${sub}`,
+        title: `Kategori ${subContent.displayName}`,
+        metaDescription: '',
+        type: 'Kategori',
+        lastmod: lastmods[key] || '',
+        changefreq: 'weekly',
+        priority: '0.6',
+      });
+    }
+  }
+
+  return items;
+}
+
 interface LiveSitemapResult {
   items: SitemapItem[];
   /** Raw Firestore rows, used to detect an empty/degraded live result. */
@@ -415,6 +510,9 @@ async function generateLiveSitemapItems(): Promise<LiveSitemapResult> {
       priority: '0.6',
     });
   }
+
+  // Category hubs and sub-pages, only when their published counts qualify.
+  items.push(...buildCategorySitemapItems(rawArticles));
 
   // Films
   const seenFilmSlugs = new Set<string>();

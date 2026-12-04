@@ -10,10 +10,19 @@ import {
   buildCollectionTitle,
   buildCollectionDescription,
   fetchListCollectionDocuments,
+  fetchCategoryArticleCounts,
   fetchAuthorProfileForSeo,
   fetchAuthorPublishedArticles,
 } from './src/lib/edge/firestoreRest.js';
 import { injectMetaTags, injectRootContent, injectPrefetchData, injectSeoLists, buildArticleBodyHtml, buildAuthorBodyHtml, buildFilmBodyHtml, buildAboutPageBodyHtml, buildEditorialGuidelinesBodyHtml, buildBusinessInquiriesBodyHtml, FALLBACK_HTML_TEMPLATE } from './src/lib/edge/metaInjection.js';
+import {
+  CATEGORY_HUB_LABELS,
+  getCategoryContent,
+  normalizeCategorySlug,
+  type CategoryContent,
+} from './src/content/categoryPages.js';
+import { resolveCategoryIndexing } from './src/utils/categoryIndexing.js';
+import { buildCategoryBodyHtml } from './src/lib/edge/categoryBody.js';
 import { buildPrivacyPolicyBodyHtml } from './src/lib/edge/staticPageBody.js';
 import {
   buildPeopleListBodyHtml,
@@ -96,14 +105,14 @@ const LEGACY_CATEGORY_PATH = /^\/(?:kategori|category)\/(?:anime|animasi)(?=\/|$
 /** English article alias. The article route only has one canonical prefix. */
 const ARTICLE_ALIAS_PATH = /^\/article(?=\/|$)/i;
 
-/** Category routes whose metadata comes from seoMetadata.ts. */
-const KNOWN_CATEGORY_NAMES = new Set([
-  'movies',
-  'series',
-  'animation',
-  'cinema-gear',
-  'film-studies',
-]);
+/** English category alias. Every path consolidates on /kategori in one hop. */
+const CATEGORY_ALIAS_PATH = /^\/category(?=\/|$)/i;
+
+/** English business contact alias. */
+const BUSINESS_INQUIRIES_ALIAS_PATH = /^\/business-inquiries\/?$/i;
+
+/** Any path under the category prefix, including unknown taxonomy values. */
+const CATEGORY_PREFIX_PATH = /^\/(?:kategori|category)(?:\/|$)/i;
 
 /** Routes that receive the bot-only #seo-lists payload. */
 const LIST_ROUTE_PATHS = new Set([
@@ -145,26 +154,57 @@ function parsePersonRouteId(param: string): number | null {
 /** Every exact static route known to the central metadata config. */
 const STATIC_ROUTE_PATHS = new Set(Object.keys(STATIC_ROUTE_METADATA_CONFIG));
 
+interface CategoryRouteInfo {
+  hub: string;
+  subCategory: string | null;
+  isHub: boolean;
+  known: boolean;
+  content: CategoryContent | null;
+}
+
 interface StaticRouteInfo {
   isStatic: boolean;
   isList: boolean;
   cleanPath: string;
+  category?: CategoryRouteInfo;
 }
 
 /**
- * Resolves static/list/category routes. Unknown category names are not
- * handled here, so they fall through to the normal SPA response unchanged.
+ * Resolves static/list/category routes. Every path under /kategori or /category
+ * is claimed so an unknown hub/sub-category can return a real 404 instead of
+ * silently rendering the Movies page.
  */
 function resolveStaticRoute(pathname: string): StaticRouteInfo {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
-  const categoryMatch = /^\/(?:kategori|category)\/([^/]+)(?:\/[^/]+)?$/i.exec(cleanPath);
-  if (categoryMatch) {
-    const category = categoryMatch[1].toLowerCase();
-    if (!KNOWN_CATEGORY_NAMES.has(category)) {
+  if (CATEGORY_PREFIX_PATH.test(cleanPath)) {
+    const rest = cleanPath.replace(/^\/(?:kategori|category)\/?/i, '');
+    const segments = rest ? rest.split('/').filter(Boolean) : [];
+    // Bare /kategori is the SPA's redirect route, not a category page. Let it
+    // pass through exactly as before instead of returning a false 404.
+    if (segments.length === 0) {
       return { isStatic: false, isList: false, cleanPath };
     }
-    return { isStatic: true, isList: true, cleanPath };
+    const rawHub = segments[0] || '';
+    const rawSub = segments[1] || null;
+    const hub = normalizeCategorySlug(rawHub) || rawHub.toLowerCase();
+    const content =
+      rawHub && segments.length <= 2
+        ? getCategoryContent(rawHub, rawSub)
+        : null;
+
+    return {
+      isStatic: true,
+      isList: true,
+      cleanPath,
+      category: {
+        hub,
+        subCategory: rawSub ? rawSub.toLowerCase() : null,
+        isHub: !rawSub,
+        known: content !== null,
+        content,
+      },
+    };
   }
 
   if (!STATIC_ROUTE_PATHS.has(cleanPath)) {
@@ -332,6 +372,71 @@ function serviceUnavailableResponse(): Response {
   });
 }
 
+/** Filters a bot list payload down to the articles shown on one category. */
+function filterCategoryArticles(
+  articles: any[] | null,
+  hub: string,
+  subCategory: string | null
+): any[] {
+  if (!Array.isArray(articles)) return [];
+
+  return articles.filter(article => {
+    if (!article || typeof article !== 'object') return false;
+    if (!isArticlePublished(article)) return false;
+    if (normalizeCategorySlug(article.category) !== hub) return false;
+    if (
+      subCategory &&
+      String(article.subCategory || '').trim().toLowerCase() !== subCategory
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/** BreadcrumbList JSON-LD for a hub or sub-category page. */
+function buildCategoryBreadcrumbSchema(
+  content: CategoryContent,
+  canonicalUrl: string
+): Record<string, any> {
+  const items: Record<string, any>[] = [
+    {
+      '@type': 'ListItem',
+      position: 1,
+      name: 'Home',
+      item: `${AUTHOR_PROFILE_BASE_URL}/`,
+    },
+  ];
+
+  if (content.subCategorySlug) {
+    items.push({
+      '@type': 'ListItem',
+      position: 2,
+      name: CATEGORY_HUB_LABELS[content.hubSlug] || content.hubSlug,
+      item: `${AUTHOR_PROFILE_BASE_URL}/kategori/${content.hubSlug}`,
+    });
+    items.push({
+      '@type': 'ListItem',
+      position: 3,
+      name: content.displayName,
+      item: canonicalUrl,
+    });
+  } else {
+    items.push({
+      '@type': 'ListItem',
+      position: 2,
+      name: content.displayName,
+      item: canonicalUrl,
+    });
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items,
+  };
+}
+
 /**
  * Serves bots the real page metadata for static/list/category routes, plus the
  * list-card payload used to hydrate AppContext before the SDK connects.
@@ -339,9 +444,23 @@ function serviceUnavailableResponse(): Response {
 async function buildStaticRouteResponse(
   request: Request,
   cleanPath: string,
-  isListRoute: boolean
+  isListRoute: boolean,
+  categoryInfo?: CategoryRouteInfo
 ): Promise<Response> {
-  const metadata = buildRouteMetadata(cleanPath);
+  const categoryContent = categoryInfo?.content || null;
+  const categoryCanonicalUrl = categoryContent
+    ? `${AUTHOR_PROFILE_BASE_URL}/kategori/${categoryContent.hubSlug}${
+        categoryContent.subCategorySlug ? `/${categoryContent.subCategorySlug}` : ''
+      }`
+    : undefined;
+
+  const metadata = buildRouteMetadata(
+    cleanPath,
+    categoryCanonicalUrl
+      ? { currentUrl: categoryCanonicalUrl, canonicalUrl: categoryCanonicalUrl }
+      : {}
+  );
+
   const isAboutPage = cleanPath === '/tentang-kami' || cleanPath === '/about-us';
   const isEditorialGuidelines = cleanPath === '/pedoman-redaksi';
   const isPrivacyPolicy =
@@ -354,7 +473,48 @@ async function buildStaticRouteResponse(
     html = FALLBACK_HTML_TEMPLATE;
   }
 
-  const metaHtml = injectMetaTags(html, {
+  let films: any[] | null = null;
+  let articles: any[] | null = null;
+
+  if (isListRoute) {
+    const [filmResult, articleResult] = await Promise.allSettled([
+      fetchListCollectionDocuments('films'),
+      fetchListCollectionDocuments('articles'),
+    ]);
+
+    films = filmResult.status === 'fulfilled' ? filmResult.value : null;
+    articles = articleResult.status === 'fulfilled' ? articleResult.value : null;
+  }
+
+  let robots = metadata.noindex ? 'noindex, follow' : undefined;
+  let categoryBodyHtml = '';
+
+  if (categoryInfo && categoryContent) {
+    // The list fetch above already populated the 10-minute category counts
+    // cache; this call therefore reuses that scan instead of issuing a second
+    // Firestore query.
+    const counts = await fetchCategoryArticleCounts();
+    const indexing = resolveCategoryIndexing({
+      isHub: categoryInfo.isHub,
+      hubCount: counts?.hubs[categoryInfo.hub],
+      subCount: categoryInfo.subCategory
+        ? counts?.subs[`${categoryInfo.hub}/${categoryInfo.subCategory}`]
+        : undefined,
+    });
+
+    robots = indexing.indexable ? undefined : indexing.robots;
+
+    categoryBodyHtml = buildCategoryBodyHtml({
+      content: categoryContent,
+      articles: filterCategoryArticles(
+        articles,
+        categoryInfo.hub,
+        categoryInfo.subCategory
+      ),
+    });
+  }
+
+  let finalHtml = injectMetaTags(html, {
     title: metadata.title,
     description: metadata.description,
     image: metadata.primaryImage,
@@ -363,29 +523,21 @@ async function buildStaticRouteResponse(
     imageAlt: metadata.imageAlt,
     locale: 'id_ID',
     keywords: metadata.keywords,
-    robots: metadata.noindex ? 'noindex, follow' : undefined,
-    schemaJson: isAboutPage ? generateAboutPageSchema(AUTHOR_PROFILE_BASE_URL) : undefined,
+    robots,
+    schemaJson: isAboutPage
+      ? generateAboutPageSchema(AUTHOR_PROFILE_BASE_URL)
+      : categoryContent && categoryCanonicalUrl
+        ? buildCategoryBreadcrumbSchema(categoryContent, categoryCanonicalUrl)
+        : undefined,
   });
 
-  let finalHtml = metaHtml;
-
-  if (isListRoute) {
-    const [filmResult, articleResult] = await Promise.allSettled([
-      fetchListCollectionDocuments('films'),
-      fetchListCollectionDocuments('articles'),
-    ]);
-
-    const films = filmResult.status === 'fulfilled' ? filmResult.value : null;
-    const articles = articleResult.status === 'fulfilled' ? articleResult.value : null;
-
-    // One failed fetch still injects the other; both failing leaves the page
-    // without a list payload instead of failing the request.
-    if (films !== null || articles !== null) {
-      finalHtml = injectSeoLists(finalHtml, {
-        films: films || [],
-        articles: articles || [],
-      });
-    }
+  // One failed fetch still injects the other; both failing leaves the page
+  // without a list payload instead of failing the request.
+  if (isListRoute && (films !== null || articles !== null)) {
+    finalHtml = injectSeoLists(finalHtml, {
+      films: films || [],
+      articles: articles || [],
+    });
   }
 
   // /people: the crawler body lists the popular people as links to their
@@ -408,14 +560,50 @@ async function buildStaticRouteResponse(
     finalHtml = injectRootContent(finalHtml, buildPrivacyPolicyBodyHtml());
   } else if (isBusinessInquiries) {
     finalHtml = injectRootContent(finalHtml, buildBusinessInquiriesBodyHtml());
+  } else if (categoryBodyHtml) {
+    finalHtml = injectRootContent(finalHtml, categoryBodyHtml);
   }
 
   return new Response(finalHtml, {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'x-robots-tag': metadata.noindex ? 'noindex, follow' : 'all',
+      'x-robots-tag': robots ?? 'all',
       'cache-control': 'public, s-maxage=60, stale-while-revalidate=300',
+    },
+  });
+}
+
+/**
+ * Real 404 for an unknown category or sub-category. The SPA shell is returned
+ * so the client can render its own not-found state, but both the meta tag and
+ * X-Robots-Tag say noindex, follow.
+ */
+async function buildCategoryNotFoundResponse(
+  request: Request,
+  cleanPath: string
+): Promise<Response> {
+  let html = await fetchBaseHtml(request);
+  if (!html) html = FALLBACK_HTML_TEMPLATE;
+
+  const canonicalUrl = `${AUTHOR_PROFILE_BASE_URL}${cleanPath}`;
+  const metaHtml = injectMetaTags(html, {
+    title: 'Kategori tidak ditemukan - Sotoy Film',
+    description:
+      'Kategori atau sub-kategori yang Anda cari tidak tersedia di Sotoy Film.',
+    image: `${AUTHOR_PROFILE_BASE_URL}/og-default.png`,
+    url: canonicalUrl,
+    type: 'website',
+    locale: 'id_ID',
+    robots: 'noindex, follow',
+  });
+
+  return new Response(metaHtml, {
+    status: 404,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'x-robots-tag': 'noindex, follow',
+      'cache-control': 'no-store',
     },
   });
 }
@@ -528,6 +716,29 @@ export default async function middleware(request: Request): Promise<Response> {
       });
     }
 
+    // 0c. English category alias. Legacy anime/animasi URLs were already
+    // redirected above, so /category/movies goes directly to /kategori/movies
+    // in a single hop.
+    if (CATEGORY_ALIAS_PATH.test(pathname)) {
+      const canonicalPath = pathname.replace(CATEGORY_ALIAS_PATH, '/kategori');
+      return new Response(null, {
+        status: 301,
+        headers: {
+          location: `${canonicalPath}${url.search}`,
+        },
+      });
+    }
+
+    // 0d. English business contact alias.
+    if (BUSINESS_INQUIRIES_ALIAS_PATH.test(pathname)) {
+      return new Response(null, {
+        status: 301,
+        headers: {
+          location: `/kontak-bisnis${url.search}`,
+        },
+      });
+    }
+
     const userAgent = request.headers.get('user-agent');
 
     // 1. Pass through immediately for normal human visitors with zero latency penalty
@@ -600,7 +811,15 @@ export default async function middleware(request: Request): Promise<Response> {
     // client-side, and list pages additionally receive #seo-lists.
     const staticRoute = resolveStaticRoute(pathname);
     if (staticRoute.isStatic) {
-      return buildStaticRouteResponse(request, staticRoute.cleanPath, staticRoute.isList);
+      if (staticRoute.category && !staticRoute.category.known) {
+        return buildCategoryNotFoundResponse(request, staticRoute.cleanPath);
+      }
+      return buildStaticRouteResponse(
+        request,
+        staticRoute.cleanPath,
+        staticRoute.isList,
+        staticRoute.category
+      );
     }
 
     // 3a. Public author profiles (/user/:id). Humans already passed through

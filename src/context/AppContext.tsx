@@ -43,6 +43,7 @@ import { normalizeFilmType } from '../utils/filmType';
 import { buildPersonPath } from '../utils/personHelpers';
 import { buildFranchisePath } from '../utils/franchiseHelpers';
 import { normalizeArticleCategory, normalizeInterestLabel, normalizeInterestProfile } from '../utils/articleCategory';
+import { isArticleCounted } from '../utils/categoryIndexing';
 import { resolveArticleDates } from '../utils/articleDates';
 import { getCollectionItemKey, reorderByKeys } from '../utils/collectionHelpers';
 import { useRestDataFallback, mergeArticleCollections } from '../hooks/useRestDataFallback';
@@ -2299,17 +2300,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [articles, resolvedAllUsers]);
 
-  // Compute public articles excluding drafts and unreleased scheduled articles
+  // Compute public articles excluding drafts, trash, and unreleased scheduled
+  // articles. The shared predicate keeps the client count identical to the edge.
   const publishedArticles = useMemo(() => {
-    return resolvedArticles.filter(a => {
-      if (a.status === 'draft') return false;
-      if (a.status === 'scheduled') {
-        if (!a.scheduledAt) return false;
-        const schedTime = new Date(a.scheduledAt).getTime();
-        return !isNaN(schedTime) && schedTime <= Date.now();
-      }
-      return true;
-    });
+    return resolvedArticles.filter(a => isArticleCounted(a));
   }, [resolvedArticles]);
 
   // Notifications State & Realtime Listener

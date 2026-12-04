@@ -6,6 +6,12 @@
 
 import { slugify } from '../../utils/slugify.js';
 import type { SeoListsPayload } from '../../utils/seoPrefetch.js';
+import {
+  countArticlesByCategory,
+  isArticleCounted,
+  type CategoryCountSummary,
+} from '../../utils/categoryIndexing.js';
+import { normalizeCategorySlug } from '../../content/categoryPages.js';
 import firebaseConfig from '../../../firebase-applet-config.json' with { type: 'json' };
 
 const envApiKey = typeof process !== 'undefined' && process.env ? process.env.VITE_FIREBASE_API_KEY : undefined;
@@ -126,19 +132,7 @@ function isTransientHttpStatus(status: number): boolean {
  * Checks if an article entity is published according to status and scheduledAt rules.
  */
 export function isArticlePublished(data: Record<string, any>): boolean {
-  if (!data) return false;
-  const status = data.status;
-  if (status === 'draft' || status === 'trash') {
-    return false;
-  }
-  if (status === 'scheduled') {
-    if (!data.scheduledAt) return false;
-    const scheduledTime = new Date(data.scheduledAt).getTime();
-    if (isNaN(scheduledTime) || scheduledTime > Date.now()) {
-      return false;
-    }
-  }
-  return true;
+  return isArticleCounted(data);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -254,10 +248,65 @@ const seoListCache: Record<'films' | 'articles', CachedSeoList | null> = {
   articles: null,
 };
 
+/**
+ * Category counts are derived from the same article collection scan used for
+ * the #seo-lists payload, but kept for 10 minutes because they decide whether a
+ * category page is indexable. The cache is written before the list is capped at
+ * 50 entries, so a category with 3+ articles is not hidden just because its
+ * cards fell outside the payload window.
+ */
+const CATEGORY_COUNTS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const CATEGORY_COUNTS_MAX_STALE_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+interface CachedCategoryCounts {
+  counts: CategoryCountSummary;
+  timestamp: number;
+}
+
+let categoryCountsCache: CachedCategoryCounts | null = null;
+
+function cacheCategoryCounts(articles: any[]): CategoryCountSummary {
+  const counts = countArticlesByCategory(articles, normalizeCategorySlug);
+  categoryCountsCache = { counts, timestamp: Date.now() };
+  return counts;
+}
+
+/**
+ * Returns the cached category counts, fetching the article list when needed.
+ * A missing/failed fetch fails open (returns null); an expired cache is served
+ * as a bounded stale-if-error fallback so a transient outage does not flip
+ * indexable categories to noindex.
+ */
+export async function fetchCategoryArticleCounts(): Promise<CategoryCountSummary | null> {
+  const cached = categoryCountsCache;
+  const cachedAge = cached ? Date.now() - cached.timestamp : Infinity;
+  if (cached && cachedAge < CATEGORY_COUNTS_CACHE_TTL_MS) {
+    return cached.counts;
+  }
+
+  const stale =
+    cached && cachedAge <= CATEGORY_COUNTS_MAX_STALE_MS ? cached.counts : null;
+
+  const docs = await fetchListCollectionDocuments('articles');
+  if (docs === null) {
+    return stale;
+  }
+
+  // fetchListCollectionDocuments normally writes the counts cache itself. When
+  // it served a 60-second list cache without recomputing, recompute from the
+  // available docs (the list cache is much shorter than the counts TTL).
+  const refreshed = categoryCountsCache;
+  if (refreshed && Date.now() - refreshed.timestamp < CATEGORY_COUNTS_CACHE_TTL_MS) {
+    return refreshed.counts;
+  }
+  return cacheCategoryCounts(docs);
+}
+
 /** Test/maintenance helper: clears the short-lived list payload cache. */
 export function clearSeoListsCache(): void {
   seoListCache.films = null;
   seoListCache.articles = null;
+  categoryCountsCache = null;
 }
 
 function getListArticleTime(data: Record<string, any>): number {
@@ -455,13 +504,17 @@ export async function fetchListCollectionDocuments(
 
   let docs = collected;
   if (collection === 'articles') {
-    docs = docs
+    const published = docs
       .filter((doc: Record<string, any>) => isArticlePublished(doc))
       .sort(
         (a: Record<string, any>, b: Record<string, any>) =>
           getListArticleTime(b) - getListArticleTime(a)
-      )
-      .slice(0, SEO_LIST_ARTICLE_LIMIT);
+      );
+
+    // Count before the 50-card cap: category indexability needs the whole
+    // published page, not just the cards that fit in the bot payload.
+    cacheCategoryCounts(published);
+    docs = published.slice(0, SEO_LIST_ARTICLE_LIMIT);
   } else {
     docs = docs.slice(0, SEO_LIST_PAGE_SIZE * SEO_LIST_FILM_MAX_PAGES);
   }

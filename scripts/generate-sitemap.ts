@@ -5,6 +5,16 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import { getFirestore, collection, getDocs, terminate } from 'firebase/firestore';
 import { buildAuthorSitemapEntries } from '../src/lib/edge/authorSitemap';
 import { hasFilmEditorialValue } from '../src/utils/filmIndexing';
+import { getStaticPageLastmod } from '../src/content/siteLastmod';
+import {
+  CATEGORY_CONTENT,
+  CATEGORY_SLUGS,
+  normalizeCategorySlug,
+} from '../src/content/categoryPages';
+import {
+  countArticlesByCategory,
+  selectIndexableCategories,
+} from '../src/utils/categoryIndexing';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,45 +90,123 @@ interface SitemapEntry {
   priority: string;
 }
 
-// Static pages are not regenerated on a schedule; keep a single stable lastmod
-// so crawlers do not see a fake "changed today" signal on every request.
-const STATIC_LASTMOD = '2026-10-25';
+/** Static entries use the last git commit date of each page source. */
+function staticEntry(
+  path: string,
+  changefreq: SitemapEntry['changefreq'],
+  priority: string
+): SitemapEntry {
+  return {
+    loc: `https://www.sotoyfilm.my.id${path}`,
+    lastmod: getStaticPageLastmod(path),
+    changefreq,
+    priority,
+  };
+}
+
+/**
+ * Category entries are appended after the article scan. When Firestore is
+ * unavailable, counts are unknown and the rule fails open: keep every hub/sub
+ * so a degraded build does not deindex real pages.
+ */
+function buildCategoryEntries(
+  articles: any[],
+  failOpen: boolean
+): SitemapEntry[] {
+  const counts = failOpen
+    ? { hubs: {} as Record<string, number>, subs: {} as Record<string, number> }
+    : countArticlesByCategory(articles, normalizeCategorySlug);
+  // One shared decision for every builder: strict when counts are known,
+  // fail open only when the article read itself failed.
+  const selection = selectIndexableCategories(counts, CATEGORY_SLUGS, !failOpen);
+  const lastmods: Record<string, string> = {};
+
+  if (!failOpen) {
+    for (const article of articles) {
+      if (article.status === 'trash' || article.status === 'draft') continue;
+      if (article.status === 'scheduled') {
+        if (!article.scheduledAt) continue;
+        const scheduledTime = new Date(article.scheduledAt).getTime();
+        if (isNaN(scheduledTime) || scheduledTime > Date.now()) continue;
+      }
+
+      const hub = normalizeCategorySlug(article.category);
+      if (!hub) continue;
+      const sub =
+        typeof article.subCategory === 'string'
+          ? article.subCategory.trim().toLowerCase()
+          : '';
+      const date = formatDateToYMD(
+        article.updatedAt ||
+          article.publishedAtTimestamp ||
+          article.publishedAt ||
+          article.createdAt,
+        ''
+      );
+      if (!date) continue;
+
+      const keys = sub ? [hub, `${hub}/${sub}`] : [hub];
+      for (const key of keys) {
+        if (!lastmods[key] || date > lastmods[key]) lastmods[key] = date;
+      }
+    }
+  }
+
+  const entries: SitemapEntry[] = [];
+  for (const hub of selection.hubs) {
+    const hubContent = CATEGORY_CONTENT[hub];
+    if (!hubContent) continue;
+
+    const hubEntry: SitemapEntry = {
+      loc: `https://www.sotoyfilm.my.id/kategori/${hub}`,
+      changefreq: 'weekly',
+      priority: '0.7',
+    };
+    if (lastmods[hub]) hubEntry.lastmod = lastmods[hub];
+    entries.push(hubEntry);
+
+    for (const sub of selection.subs[hub] || []) {
+      const key = `${hub}/${sub}`;
+      const subContent = CATEGORY_CONTENT[key];
+      if (!subContent) continue;
+
+      const subEntry: SitemapEntry = {
+        loc: `https://www.sotoyfilm.my.id/kategori/${hub}/${sub}`,
+        changefreq: 'weekly',
+        priority: '0.6',
+      };
+      if (lastmods[key]) subEntry.lastmod = lastmods[key];
+      entries.push(subEntry);
+    }
+  }
+
+  return entries;
+}
 
 async function run() {
   console.log('[Sitemap Builder] Starting build-time static sitemap generation...');
   const baseUrl = 'https://www.sotoyfilm.my.id';
   const nowMs = Date.now();
 
-  // 1. Static Core Routes
+  // 1. Static Core Routes (no /panduan: it is noindex, follow).
   const entries: SitemapEntry[] = [
-    { loc: `${baseUrl}/`, lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '1.0' },
-    { loc: `${baseUrl}/rekomendasi-film`, lastmod: STATIC_LASTMOD, changefreq: 'weekly', priority: '0.8' },
-    { loc: `${baseUrl}/komunitas`, lastmod: STATIC_LASTMOD, changefreq: 'daily', priority: '0.8' },
-    { loc: `${baseUrl}/panduan-leaderboard`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
-    { loc: `${baseUrl}/panduan`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.6' },
-    { loc: `${baseUrl}/tentang-kami`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/pedoman-redaksi`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/kebijakan-privasi`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/syarat-ketentuan`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/kontak-bisnis`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/gabung-kritikus`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/kriteria-kritikus`, lastmod: STATIC_LASTMOD, changefreq: 'monthly', priority: '0.5' },
+    staticEntry('/', 'daily', '1.0'),
+    staticEntry('/rekomendasi-film', 'weekly', '0.8'),
+    staticEntry('/komunitas', 'daily', '0.8'),
+    staticEntry('/panduan-leaderboard', 'monthly', '0.6'),
+    staticEntry('/tentang-kami', 'monthly', '0.5'),
+    staticEntry('/pedoman-redaksi', 'monthly', '0.5'),
+    staticEntry('/kebijakan-privasi', 'monthly', '0.5'),
+    staticEntry('/syarat-ketentuan', 'monthly', '0.5'),
+    staticEntry('/kontak-bisnis', 'monthly', '0.5'),
+    staticEntry('/gabung-kritikus', 'monthly', '0.5'),
+    staticEntry('/kriteria-kritikus', 'monthly', '0.5'),
   ];
-
-  // Category exploration hubs
-  const categories = ['movies', 'series', 'animation', 'cinema-gear', 'film-studies'];
-  for (const cat of categories) {
-    entries.push({
-      loc: `${baseUrl}/kategori/${cat}`,
-      lastmod: STATIC_LASTMOD,
-      changefreq: 'weekly',
-      priority: '0.7',
-    });
-  }
 
   const seenArticleSlugs = new Set<string>();
   const seenFilmSlugs = new Set<string>();
   const publishedArticlesForAuthors: any[] = [];
+  const publishedArticlesForCategories: any[] = [];
   let articlesCount = 0;
   let filmsCount = 0;
 
@@ -156,6 +244,7 @@ async function run() {
         // One entry per distinct author among published articles; no user
         // documents are fetched, matching api/sitemap.ts exactly.
         publishedArticlesForAuthors.push(article);
+        publishedArticlesForCategories.push(article);
 
         const slug = article.slug || article.id || docSnap.id;
         if (!slug || seenArticleSlugs.has(slug)) return;
@@ -245,6 +334,15 @@ async function run() {
       // ignore
     }
   }
+
+  // Category hubs/sub-pages: conditional when the article scan succeeded,
+  // fail-open (all categories, no lastmod) when Firestore was unreachable.
+  const categoryEntries = buildCategoryEntries(
+    publishedArticlesForCategories,
+    isOfflineFallback
+  );
+  entries.push(...categoryEntries);
+  console.log(`[Sitemap Builder] Indexed ${categoryEntries.length} category pages.`);
 
   // 5. Construct XML string with standard compliant tags & XML entity escaping
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';

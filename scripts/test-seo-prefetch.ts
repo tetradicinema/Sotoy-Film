@@ -1260,6 +1260,8 @@ async function runSitemapChecks(): Promise<void> {
       'publishedAtTimestamp',
       'createdAt',
       'excerpt',
+      'category',
+      'subCategory',
       'totalVotes',
       'criticVotes',
       'collectionId',
@@ -1351,7 +1353,7 @@ async function runSitemapChecks(): Promise<void> {
     check(
       'static pages keep their stable lastmod',
       findUrlBlock(xml, 'https://www.sotoyfilm.my.id/').includes(
-        '<lastmod>2026-10-25</lastmod>'
+        '<lastmod>2026-11-18</lastmod>'
       )
     );
 
@@ -1397,7 +1399,7 @@ async function runSitemapChecks(): Promise<void> {
           fallbackRun.state.headers['cache-control'] ===
             'public, s-maxage=300, stale-while-revalidate=600' &&
           findUrlBlock(fallbackXml, 'https://www.sotoyfilm.my.id/').includes(
-            '<lastmod>2026-10-25</lastmod>'
+            '<lastmod>2026-11-18</lastmod>'
           ) &&
           !fallbackXml.includes('/person/') &&
           !fallbackXml.includes('/franchise/') &&

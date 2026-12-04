@@ -21,6 +21,10 @@ import {
   BUSINESS_POLICY_SECTION,
   EDITORIAL_GUIDELINES_CONTENT,
 } from '../src/content/aboutPages.js';
+import {
+  CATEGORY_CONTENT,
+  CATEGORY_SLUGS,
+} from '../src/content/categoryPages.js';
 
 // Setup Mock Fetch for Standalone, Deterministic Test Execution (Bypasses Google API Free Quota Limitations)
 const originalFetch = globalThis.fetch;
@@ -33,6 +37,11 @@ process.env.TMDB_API_KEY = 'test-tmdb-key';
 const docFetchCounts: Record<string, number> = {};
 /** Lets tests force a list REST failure for one or both collections. */
 const listFetchFailure = { films: false, articles: false };
+/**
+ * Lets category tests supply a controlled published-article set. `null` keeps
+ * the shared fixture list; the override is reset after each category block.
+ */
+const articleListOverride: { documents: any[] | null } = { documents: null };
 /** Lets tests force a TMDB failure mode for the person and franchise routes. */
 const tmdbMock: {
   person: 'ok' | 'not-found' | 'timeout';
@@ -986,6 +995,12 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
 
   // 3b. Mock the list payload collection for articles
   if (urlStr.includes('/documents/articles?pageSize=')) {
+    if (articleListOverride.documents) {
+      return new Response(
+        JSON.stringify({ documents: articleListOverride.documents }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
     return new Response(JSON.stringify({
       documents: [
         {
@@ -1413,6 +1428,34 @@ const TEST_CASES: TestCase[] = [
     path: '/kategori/animasi/news',
     expectedStatus: 301,
     expectedLocation: '/kategori/animation/news',
+  },
+  {
+    name: 'Googlebot on English /category/movies (301 to /kategori/movies)',
+    userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    path: '/category/movies',
+    expectedStatus: 301,
+    expectedLocation: '/kategori/movies',
+  },
+  {
+    name: 'Human on English /category/movies/reviews (301 to /kategori/movies/reviews)',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    path: '/category/movies/reviews',
+    expectedStatus: 301,
+    expectedLocation: '/kategori/movies/reviews',
+  },
+  {
+    name: 'Googlebot on legacy /category/anime (single-hop 301 to /kategori/animation)',
+    userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    path: '/category/anime',
+    expectedStatus: 301,
+    expectedLocation: '/kategori/animation',
+  },
+  {
+    name: 'Human on /business-inquiries (single-hop 301 to /kontak-bisnis)',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    path: '/business-inquiries',
+    expectedStatus: 301,
+    expectedLocation: '/kontak-bisnis',
   },
   {
     name: 'Googlebot on /article/:slug alias (301 to /artikel/:slug)',
@@ -3092,15 +3135,17 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       getCanonicalHref(businessHtml) === 'https://www.sotoyfilm.my.id/kontak-bisnis'
     );
 
+    // The English alias now consolidates on /kontak-bisnis in a single hop for
+    // both crawlers and humans, before any bot body is rendered.
     const businessAliasResponse = await middleware(botRequest('/business-inquiries'));
-    const businessAliasHtml = await businessAliasResponse.text();
     check(
-      'bot /business-inquiries serves the same structured body',
-      getRootContent(businessAliasHtml) === businessRoot
+      'bot /business-inquiries is a single-hop 301 to /kontak-bisnis',
+      businessAliasResponse.status === 301 &&
+        businessAliasResponse.headers.get('location') === '/kontak-bisnis'
     );
     check(
-      '/business-inquiries keeps its own canonical (no alias mapping)',
-      getCanonicalHref(businessAliasHtml) === 'https://www.sotoyfilm.my.id/business-inquiries'
+      'bot /business-inquiries 301 has no body',
+      (await businessAliasResponse.text()) === ''
     );
 
     const joinedPolicyText = policyBullets.join(' ').toLowerCase();
@@ -3133,7 +3178,6 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       '/kebijakan-privasi',
       '/privacy-policy',
       '/kontak-bisnis',
-      '/business-inquiries',
     ]) {
       const response = await middleware(
         new Request(`https://www.sotoyfilm.my.id${path}`, { method: 'GET', headers: humanHeaders })
@@ -3183,6 +3227,169 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       descriptions.size === categoryNames.length
     );
     check('category canonicals are all distinct', canonicals.size === categoryNames.length);
+  }
+
+  // Category crawler bodies + count-based indexability
+  {
+    const categoryArticle = (id: string, category: string, subCategory: string) => ({
+      name: `projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/${id}`,
+      fields: {
+        id: { stringValue: id },
+        title: { stringValue: `Article ${id}` },
+        slug: { stringValue: id },
+        status: { stringValue: 'published' },
+        category: { stringValue: category },
+        subCategory: { stringValue: subCategory },
+        publishedAt: { stringValue: '2026-10-20T09:30:00.000Z' },
+        publishedAtTimestamp: { stringValue: '2026-10-20T09:30:00.000Z' },
+      },
+    });
+
+    const robotsOf = (response: Response, html: string) => ({
+      meta: getMetaContent(html, 'robots'),
+      header: response.headers.get('x-robots-tag'),
+    });
+
+    // Default fixture: exactly one published movies/reviews article.
+    clearSeoListsCache();
+    articleListOverride.documents = null;
+
+    const hubResponse = await middleware(botRequest('/kategori/movies'));
+    const hubHtml = await hubResponse.text();
+    const hubRoot = getRootContent(hubHtml);
+    const movies = CATEGORY_CONTENT.movies;
+
+    check('bot /kategori/movies returns 200', hubResponse.status === 200);
+    check(
+      'bot /kategori/movies has exactly one h1 with the display name',
+      countMatches(hubRoot, /<h1\b/gi) === 1 && hubRoot.includes('<h1>Movies</h1>')
+    );
+    check(
+      'bot /kategori/movies renders every shared intro paragraph',
+      movies.intro.length > 0 &&
+        movies.intro.every(paragraph =>
+          hubRoot.includes(`<p>${escapeHtml(paragraph)}</p>`)
+        )
+    );
+    check(
+      'bot /kategori/movies links every sub-category',
+      CATEGORY_SLUGS.movies.every(sub =>
+        hubRoot.includes(`href="/kategori/movies/${sub}"`)
+      )
+    );
+    check(
+      'bot /kategori/movies lists the published article with the shared slug rule',
+      hubRoot.includes('href="/artikel/published-article"')
+    );
+    check(
+      'bot /kategori/movies has exactly one canonical',
+      countMatches(hubHtml, /rel=["']canonical["']/gi) === 1 &&
+        getCanonicalHref(hubHtml) === 'https://www.sotoyfilm.my.id/kategori/movies'
+    );
+    check(
+      'bot category title comes from the shared content module',
+      hubHtml.includes(`<title>${escapeHtml(movies.title)}</title>`)
+    );
+    check(
+      'bot category description comes from the shared content module',
+      getMetaContent(hubHtml, 'description') === movies.description
+    );
+    check('bot /kategori/movies body keeps balanced tags', hasBalancedTags(hubRoot));
+
+    const hubOneRobots = robotsOf(hubResponse, hubHtml);
+    check(
+      'hub with 1 article is noindex in meta and X-Robots-Tag',
+      hubOneRobots.meta === 'noindex, follow' &&
+        hubOneRobots.header === 'noindex, follow'
+    );
+
+    // Three published articles in one sub-category: the sub count equals the
+    // hub total, so the hub qualifies but the duplicate sub-page does not.
+    articleListOverride.documents = [
+      categoryArticle('eq-1', 'movies', 'reviews'),
+      categoryArticle('eq-2', 'movies', 'reviews'),
+      categoryArticle('eq-3', 'movies', 'reviews'),
+    ];
+    clearSeoListsCache();
+
+    const hubThreeResponse = await middleware(botRequest('/kategori/movies'));
+    const hubThreeHtml = await hubThreeResponse.text();
+    const hubThreeRobots = robotsOf(hubThreeResponse, hubThreeHtml);
+    check(
+      'hub with 3 articles is indexable (meta and header agree)',
+      hubThreeRobots.meta === '' && hubThreeRobots.header === 'all'
+    );
+
+    const subEqualResponse = await middleware(botRequest('/kategori/movies/reviews'));
+    const subEqualHtml = await subEqualResponse.text();
+    const subEqualRoot = getRootContent(subEqualHtml);
+    const subEqualRobots = robotsOf(subEqualResponse, subEqualHtml);
+    check(
+      'sub-category whose count equals the hub total is noindex',
+      subEqualRobots.meta === 'noindex, follow' &&
+        subEqualRobots.header === 'noindex, follow'
+    );
+    check(
+      'sub-category bot body has one h1 and no hub intro',
+      countMatches(subEqualRoot, /<h1\b/gi) === 1 &&
+        subEqualRoot.includes('<h1>Ulasan Movies</h1>') &&
+        !movies.intro.some(paragraph => subEqualRoot.includes(paragraph))
+    );
+
+    // Four hub articles split 3 reviews + 1 news: both hub and sub qualify.
+    articleListOverride.documents = [
+      categoryArticle('ok-1', 'movies', 'reviews'),
+      categoryArticle('ok-2', 'movies', 'reviews'),
+      categoryArticle('ok-3', 'movies', 'reviews'),
+      categoryArticle('ok-4', 'movies', 'news'),
+    ];
+    clearSeoListsCache();
+
+    const hubFourResponse = await middleware(botRequest('/kategori/movies'));
+    const hubFourHtml = await hubFourResponse.text();
+    const hubFourRobots = robotsOf(hubFourResponse, hubFourHtml);
+    check(
+      'hub with 4 articles stays indexable',
+      hubFourRobots.meta === '' && hubFourRobots.header === 'all'
+    );
+
+    const subQualifiedResponse = await middleware(botRequest('/kategori/movies/reviews'));
+    const subQualifiedHtml = await subQualifiedResponse.text();
+    const subQualifiedRobots = robotsOf(subQualifiedResponse, subQualifiedHtml);
+    check(
+      'sub-category with 3 of 4 hub articles is indexable',
+      subQualifiedRobots.meta === '' && subQualifiedRobots.header === 'all'
+    );
+
+    // Unknown taxonomy is a real 404, not a silent fallback to Movies.
+    for (const path of ['/kategori/unknown', '/kategori/movies/producing']) {
+      const notFoundResponse = await middleware(botRequest(path));
+      const notFoundHtml = await notFoundResponse.text();
+      const notFoundRobots = robotsOf(notFoundResponse, notFoundHtml);
+      check(
+        `${path} returns HTTP 404 with the SPA shell`,
+        notFoundResponse.status === 404 && notFoundHtml.includes('id="root"')
+      );
+      check(
+        `${path} is noindex in meta and X-Robots-Tag`,
+        notFoundRobots.meta === 'noindex, follow' &&
+          notFoundRobots.header === 'noindex, follow'
+      );
+    }
+
+    // /panduan stays reachable but leaves the index in both layers.
+    const panduanResponse = await middleware(botRequest('/panduan'));
+    const panduanHtml = await panduanResponse.text();
+    const panduanRobots = robotsOf(panduanResponse, panduanHtml);
+    check('/panduan remains reachable', panduanResponse.status === 200);
+    check(
+      '/panduan is noindex in meta and X-Robots-Tag',
+      panduanRobots.meta === 'noindex, follow' &&
+        panduanRobots.header === 'noindex, follow'
+    );
+
+    articleListOverride.documents = null;
+    clearSeoListsCache();
   }
 
   // Bot list payload on list routes

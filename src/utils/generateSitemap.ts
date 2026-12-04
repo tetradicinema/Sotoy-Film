@@ -1,6 +1,17 @@
 import { collection, getDocs, Firestore } from 'firebase/firestore';
 import { slugify } from './slugify';
 import { hasFilmEditorialValue } from './filmIndexing';
+import { getStaticPageLastmod } from '../content/siteLastmod';
+import {
+  CATEGORY_CONTENT,
+  CATEGORY_SLUGS,
+  normalizeCategorySlug,
+} from '../content/categoryPages';
+import {
+  countArticlesByCategory,
+  isArticleCounted,
+  selectIndexableCategories,
+} from './categoryIndexing';
 
 
 interface SitemapUrl {
@@ -23,61 +34,128 @@ function escapeXml(unsafe: string): string {
 /**
  * Generates a compliant XML sitemap from Firestore data
  */
+function toYMD(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toISOString().split('T')[0];
+}
+
 export async function generateSitemapXml(db: Firestore): Promise<string> {
   const baseUrl = 'https://www.sotoyfilm.my.id';
-  const today = new Date().toISOString().split('T')[0];
   const nowMs = Date.now();
 
-  const urls: SitemapUrl[] = [
-    { loc: `${baseUrl}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
-    { loc: `${baseUrl}/rekomendasi-film`, lastmod: today, changefreq: 'weekly', priority: '0.8' },
-    { loc: `${baseUrl}/komunitas`, lastmod: today, changefreq: 'daily', priority: '0.8' },
-    { loc: `${baseUrl}/panduan-leaderboard`, lastmod: today, changefreq: 'monthly', priority: '0.6' },
-    { loc: `${baseUrl}/tentang-kami`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/kebijakan-privasi`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/syarat-ketentuan`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/kontak-bisnis`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/gabung-kritikus`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
-    { loc: `${baseUrl}/kriteria-kritikus`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
-  ];
-
-  // Add category hubs
-  const categories = ['movies', 'series', 'animation', 'cinema-gear', 'film-studies'];
-  categories.forEach((cat) => {
-    urls.push({
-      loc: `${baseUrl}/kategori/${cat}`,
-      lastmod: today,
-      changefreq: 'weekly',
-      priority: '0.7',
-    });
+  const staticUrl = (
+    path: string,
+    changefreq: SitemapUrl['changefreq'],
+    priority: string
+  ): SitemapUrl => ({
+    loc: `${baseUrl}${path}`,
+    lastmod: getStaticPageLastmod(path),
+    changefreq,
+    priority,
   });
+
+  const urls: SitemapUrl[] = [
+    staticUrl('/', 'daily', '1.0'),
+    staticUrl('/rekomendasi-film', 'weekly', '0.8'),
+    staticUrl('/komunitas', 'daily', '0.8'),
+    staticUrl('/panduan-leaderboard', 'monthly', '0.6'),
+    staticUrl('/tentang-kami', 'monthly', '0.5'),
+    staticUrl('/kebijakan-privasi', 'monthly', '0.5'),
+    staticUrl('/syarat-ketentuan', 'monthly', '0.5'),
+    staticUrl('/kontak-bisnis', 'monthly', '0.5'),
+    staticUrl('/gabung-kritikus', 'monthly', '0.5'),
+    staticUrl('/kriteria-kritikus', 'monthly', '0.5'),
+  ];
 
   const seenArticleSlugs = new Set<string>();
   const seenFilmSlugs = new Set<string>();
+  const publishedArticles: Record<string, any>[] = [];
+  let articlesReadOk = false;
 
   // Fetch Articles
   try {
     const articlesSnap = await getDocs(collection(db, 'articles'));
+    articlesReadOk = true;
     articlesSnap.forEach((doc) => {
       const data = doc.data();
-      if (data.status === 'trash' || data.status === 'draft') return;
-      if (data.status === 'scheduled' && data.scheduledAt) {
-        const schedTime = new Date(data.scheduledAt).getTime();
-        if (isNaN(schedTime) || schedTime > nowMs) return;
-      }
+      // Same public filter as the client and edge: drafts/trash never count,
+      // and a scheduled article only counts once scheduledAt has passed.
+      if (!isArticleCounted(data, nowMs)) return;
+
+      publishedArticles.push(data);
+
       const slug = data.slug || (data.title ? slugify(data.title) : doc.id);
       if (!slug || seenArticleSlugs.has(slug)) return;
       seenArticleSlugs.add(slug);
 
       urls.push({
         loc: `${baseUrl}/artikel/${encodeURIComponent(slug)}`,
-        lastmod: data.updatedAt ? data.updatedAt.split('T')[0] : (data.publishedAt ? data.publishedAt.split('T')[0] : today),
+        lastmod: toYMD(data.updatedAt) || toYMD(data.publishedAtTimestamp) || toYMD(data.publishedAt),
         changefreq: 'weekly',
         priority: '0.8',
       });
     });
   } catch (error) {
     console.error('Sitemap: Failed to fetch articles', error);
+  }
+
+  // Category hubs/sub-pages: conditional on published counts. When the article
+  // read failed, counts are unavailable, so fail open and keep every category.
+  const counts = articlesReadOk
+    ? countArticlesByCategory(publishedArticles, normalizeCategorySlug)
+    : { hubs: {} as Record<string, number>, subs: {} as Record<string, number> };
+  // Strict when the article read succeeded; fail open only when it did not.
+  const selection = selectIndexableCategories(counts, CATEGORY_SLUGS, articlesReadOk);
+  const categoryLastmods: Record<string, string> = {};
+
+  if (articlesReadOk) {
+    for (const article of publishedArticles) {
+      const hub = normalizeCategorySlug(article.category);
+      if (!hub) continue;
+      const sub =
+        typeof article.subCategory === 'string'
+          ? article.subCategory.trim().toLowerCase()
+          : '';
+      const date =
+        toYMD(article.updatedAt) ||
+        toYMD(article.publishedAtTimestamp) ||
+        toYMD(article.publishedAt) ||
+        toYMD(article.createdAt);
+      if (!date) continue;
+      const keys = sub ? [hub, `${hub}/${sub}`] : [hub];
+      for (const key of keys) {
+        if (!categoryLastmods[key] || date > categoryLastmods[key]) {
+          categoryLastmods[key] = date;
+        }
+      }
+    }
+  }
+
+  for (const hub of selection.hubs) {
+    const hubContent = CATEGORY_CONTENT[hub];
+    if (!hubContent) continue;
+
+    urls.push({
+      loc: `${baseUrl}/kategori/${hub}`,
+      lastmod: categoryLastmods[hub] || undefined,
+      changefreq: 'weekly',
+      priority: '0.7',
+    });
+
+    for (const sub of selection.subs[hub] || []) {
+      const key = `${hub}/${sub}`;
+      const subContent = CATEGORY_CONTENT[key];
+      if (!subContent) continue;
+
+      urls.push({
+        loc: `${baseUrl}/kategori/${hub}/${sub}`,
+        lastmod: categoryLastmods[key] || undefined,
+        changefreq: 'weekly',
+        priority: '0.6',
+      });
+    }
   }
 
   // Fetch Films
@@ -94,7 +172,7 @@ export async function generateSitemapXml(db: Firestore): Promise<string> {
 
         urls.push({
           loc: `${baseUrl}/film/${encodeURIComponent(filmSlug)}`,
-          lastmod: today,
+          lastmod: toYMD(data.updatedAt) || toYMD(data.createdAt) || undefined,
           changefreq: 'monthly',
           priority: '0.9',
         });
