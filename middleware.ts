@@ -10,7 +10,7 @@ import {
   buildCollectionTitle,
   buildCollectionDescription,
   fetchListCollectionDocuments,
-  fetchCategoryArticleCounts,
+  fetchCategoryArticleData,
   fetchAuthorProfileForSeo,
   fetchAuthorPublishedArticles,
 } from './src/lib/edge/firestoreRest.js';
@@ -494,10 +494,11 @@ async function buildStaticRouteResponse(
   let categoryBodyHtml = '';
 
   if (categoryInfo && categoryContent) {
-    // The list fetch above already populated the 10-minute category counts
-    // cache; this call therefore reuses that scan instead of issuing a second
+    // The list fetch above already populated the 10-minute category cache;
+    // this call therefore reuses that scan instead of issuing a second
     // Firestore query.
-    const counts = await fetchCategoryArticleCounts();
+    const categoryData = await fetchCategoryArticleData();
+    const counts = categoryData?.counts;
     // A successful read with a missing key means zero articles. Only a null
     // counts result (the read failed) is allowed to fail open.
     const normalizedCounts = counts
@@ -515,13 +516,27 @@ async function buildStaticRouteResponse(
 
     robots = indexing.indexable ? undefined : indexing.robots;
 
+    // The full scan keeps the newest 20 articles per hub/sub. Use them so the
+    // crawler body is not limited to the 50 newest articles overall. If the
+    // scan failed (null), fall back to the old list-based filter.
+    const previews = categoryData
+      ? categoryInfo.isHub
+        ? categoryData.articles.hubs[categoryInfo.hub]
+        : categoryData.articles.subs[
+            `${categoryInfo.hub}/${categoryInfo.subCategory}`
+          ]
+      : null;
+    const bodyArticles = categoryData
+      ? previews || []
+      : filterCategoryArticles(
+          articles,
+          categoryInfo.hub,
+          categoryInfo.subCategory
+        );
+
     categoryBodyHtml = buildCategoryBodyHtml({
       content: categoryContent,
-      articles: filterCategoryArticles(
-        articles,
-        categoryInfo.hub,
-        categoryInfo.subCategory
-      ),
+      articles: bodyArticles,
     });
   }
 

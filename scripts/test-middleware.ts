@@ -3421,6 +3421,148 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     clearSeoListsCache();
   }
 
+  // Category crawler body uses the full-scan previews, not the 50-newest list
+  {
+    const articleDoc = (
+      id: string,
+      category: string,
+      subCategory: string,
+      publishedAt: string,
+      status = 'published',
+      scheduledAt?: string
+    ) => ({
+      name: `projects/test/databases/(default)/documents/articles/${id}`,
+      fields: {
+        id: { stringValue: id },
+        title: { stringValue: `Article ${id}` },
+        slug: { stringValue: id },
+        status: { stringValue: status },
+        category: { stringValue: category },
+        subCategory: { stringValue: subCategory },
+        publishedAt: { stringValue: publishedAt },
+        publishedAtTimestamp: { stringValue: publishedAt },
+        ...(scheduledAt ? { scheduledAt: { stringValue: scheduledAt } } : {}),
+      },
+    });
+
+    const categoryArticleHrefs = (html: string): string[] => {
+      const root = getRootContent(html);
+      const list =
+        /<h2>Artikel terbaru<\/h2><ul>([\s\S]*?)<\/ul>/.exec(root)?.[1] || '';
+      return [...list.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
+    };
+
+    // 12 published series articles: 6 news, 3 lists, 3 reviews. Only the
+    // newest news article is inside the 50-newest list; the other 11 are older
+    // than the 49 movies that fill the rest of the list window.
+    const seriesDocs = [
+      articleDoc('series-news-newest', 'series', 'news', '2026-12-31T00:00:00.000Z'),
+      articleDoc('series-news-2', 'series', 'news', '2025-02-05T00:00:00.000Z'),
+      articleDoc('series-news-3', 'series', 'news', '2025-02-04T00:00:00.000Z'),
+      articleDoc('series-news-4', 'series', 'news', '2025-02-03T00:00:00.000Z'),
+      articleDoc('series-news-5', 'series', 'news', '2025-02-02T00:00:00.000Z'),
+      articleDoc('series-news-6', 'series', 'news', '2025-02-01T00:00:00.000Z'),
+      articleDoc('series-lists-1', 'series', 'lists', '2025-01-20T00:00:00.000Z'),
+      articleDoc('series-lists-2', 'series', 'lists', '2025-01-19T00:00:00.000Z'),
+      articleDoc('series-lists-3', 'series', 'lists', '2025-01-18T00:00:00.000Z'),
+      articleDoc('series-reviews-1', 'series', 'reviews', '2025-01-10T00:00:00.000Z'),
+      articleDoc('series-reviews-2', 'series', 'reviews', '2025-01-09T00:00:00.000Z'),
+      articleDoc('series-reviews-3', 'series', 'reviews', '2025-01-08T00:00:00.000Z'),
+    ];
+
+    const movieDocs = Array.from({ length: 49 }, (_, index) =>
+      articleDoc(
+        `movie-${index + 1}`,
+        'movies',
+        'reviews',
+        new Date(Date.UTC(2026, 11, 30) - index * 86400000).toISOString()
+      )
+    );
+
+    const invalidSeriesDocs = [
+      articleDoc('series-draft', 'series', 'news', '2026-12-31T00:00:00.000Z', 'draft'),
+      articleDoc('series-trash', 'series', 'lists', '2026-12-31T00:00:00.000Z', 'trash'),
+      articleDoc(
+        'series-future',
+        'series',
+        'reviews',
+        '2099-01-01T00:00:00.000Z',
+        'scheduled',
+        '2099-01-01T00:00:00.000Z'
+      ),
+    ];
+
+    articleListOverride.documents = [
+      ...movieDocs,
+      ...seriesDocs,
+      ...invalidSeriesDocs,
+    ];
+    clearSeoListsCache();
+
+    const seriesResponse = await middleware(botRequest('/kategori/series'));
+    const seriesHtml = await seriesResponse.text();
+    const seriesHrefs = categoryArticleHrefs(seriesHtml);
+    const seriesLists = extractSeoLists(seriesHtml);
+    const seriesInLists =
+      seriesLists?.articles.filter(article => article.category === 'series')
+        .length ?? 0;
+
+    check(
+      'fixture: only 1 of the 50 newest #seo-lists cards is a series article',
+      seriesInLists === 1
+    );
+    check(
+      'bot /kategori/series lists all 12 published series articles',
+      seriesHrefs.length === 12
+    );
+    check(
+      'bot /kategori/series includes series articles older than the newest 50',
+      seriesHrefs.includes('/artikel/series-news-2') &&
+        seriesHrefs.includes('/artikel/series-reviews-1')
+    );
+    check(
+      'draft/trash/future-scheduled articles never appear in the series body',
+      !seriesHrefs.some(href =>
+        /\/artikel\/series-(draft|trash|future)$/.test(href)
+      )
+    );
+
+    const newsResponse = await middleware(botRequest('/kategori/series/news'));
+    const newsHrefs = categoryArticleHrefs(await newsResponse.text());
+    check(
+      'bot /kategori/series/news lists its 6 articles',
+      newsHrefs.length === 6 &&
+        newsHrefs.every(href => href.startsWith('/artikel/series-news-'))
+    );
+
+    const moviesResponse = await middleware(botRequest('/kategori/movies'));
+    const movieHrefs = categoryArticleHrefs(await moviesResponse.text());
+    const expectedMovieHrefs = Array.from(
+      { length: 20 },
+      (_, index) => `/artikel/movie-${index + 1}`
+    );
+    check(
+      'hub with >20 articles lists exactly the 20 newest in date order',
+      movieHrefs.length === 20 &&
+        JSON.stringify(movieHrefs) === JSON.stringify(expectedMovieHrefs)
+    );
+
+    // A failed scan must fall back to the old list-based body without throwing.
+    articleListOverride.documents = null;
+    listFetchFailure.articles = true;
+    clearSeoListsCache();
+    const failureResponse = await middleware(botRequest('/kategori/series'));
+    const failureHtml = await failureResponse.text();
+    check(
+      'scan failure still renders the category page without throwing',
+      failureResponse.status === 200 &&
+        getRootContent(failureHtml).includes('<h1>Series</h1>')
+    );
+    listFetchFailure.articles = false;
+    articleListOverride.documents = null;
+    clearSeoListsCache();
+  }
+
   // Bot list payload on list routes
   {
     clearSeoListsCache();
