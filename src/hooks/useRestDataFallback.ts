@@ -18,6 +18,7 @@ import {
   normalizeRestArticle,
   normalizeRestFilm,
 } from '../utils/firestoreRestClient';
+import { CLIENT_ARTICLE_WINDOW } from '../utils/articleWindow';
 import { onHeroImageSettled } from '../utils/heroImageSignal';
 
 export type RestFallbackCollection = 'films' | 'articles';
@@ -101,8 +102,9 @@ export function mergeArticleCollections(
 }
 
 /**
- * Pure decision helper: returns only the collections whose current count is
- * still 0. Both counts above 0 means nothing is fetched.
+ * Pure decision helper: films are fetched only while the count is 0; articles
+ * are fetched until the shared window is full. A hydrated #seo-lists payload
+ * (50) is therefore topped up to CLIENT_ARTICLE_WINDOW after first render.
  */
 export function getRestFallbackTargets({
   filmsCount,
@@ -110,7 +112,7 @@ export function getRestFallbackTargets({
 }: RestFallbackCounts): RestFallbackCollection[] {
   const targets: RestFallbackCollection[] = [];
   if (!(filmsCount > 0)) targets.push('films');
-  if (!(articlesCount > 0)) targets.push('articles');
+  if (!(articlesCount >= CLIENT_ARTICLE_WINDOW)) targets.push('articles');
   return targets;
 }
 
@@ -296,7 +298,9 @@ export function useRestDataFallback(options: UseRestDataFallbackOptions): void {
   // so we never issue a redundant REST read after the real data arrives.
   useEffect(() => {
     (Object.keys(timersRef.current) as RestFallbackCollection[]).forEach(target => {
-      const isFilled = target === 'films' ? filmsCount > 0 : articlesCount > 0;
+      const isFilled = target === 'films'
+        ? filmsCount > 0
+        : articlesCount >= CLIENT_ARTICLE_WINDOW;
       if (!isFilled) return;
       const timer = timersRef.current[target];
       if (timer) clearTimeout(timer);

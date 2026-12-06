@@ -11,6 +11,7 @@ import {
   normalizeRestFilm,
 } from '../src/utils/firestoreRestClient.js';
 import { getRestFallbackTargets } from '../src/hooks/useRestDataFallback.js';
+import { CLIENT_ARTICLE_WINDOW } from '../src/utils/articleWindow.js';
 
 interface Check {
   name: string;
@@ -288,7 +289,7 @@ function testArticleNormalization(): void {
     normalized.find(article => article.id === 'past-scheduled')?.category === 'animation'
   );
 
-  const many = Array.from({ length: 55 }, (_, index) => ({
+  const many = Array.from({ length: CLIENT_ARTICLE_WINDOW + 55 }, (_, index) => ({
     id: `article-${index}`,
     status: 'published',
     publishedAtTimestamp: new Date(now - index * 60 * 1000).toISOString(),
@@ -296,14 +297,16 @@ function testArticleNormalization(): void {
   }));
   const limited = normalizeRestArticle(many);
   check(
-    'normalizeRestArticle keeps at most 50 articles',
-    limited.length === 50,
+    `normalizeRestArticle keeps at most ${CLIENT_ARTICLE_WINDOW} articles`,
+    limited.length === CLIENT_ARTICLE_WINDOW,
     `length=${limited.length}`
   );
   check(
     'normalizeRestArticle sorts newest first',
-    limited[0]?.id === 'article-0' && limited[49]?.id === 'article-49',
-    `${limited[0]?.id} -> ${limited[49]?.id}`
+    limited[0]?.id === 'article-0' &&
+      limited[CLIENT_ARTICLE_WINDOW - 1]?.id ===
+        `article-${CLIENT_ARTICLE_WINDOW - 1}`,
+    `${limited[0]?.id} -> ${limited[CLIENT_ARTICLE_WINDOW - 1]?.id}`
   );
 
   const fallbackTimes = normalizeRestArticle([
@@ -320,8 +323,17 @@ function testArticleNormalization(): void {
 
 function testFallbackDecision(): void {
   check(
-    'fallback does nothing when both counts are above 0',
-    getRestFallbackTargets({ filmsCount: 12, articlesCount: 48 }).length === 0
+    'fallback does nothing when films exist and the article window is full',
+    getRestFallbackTargets({
+      filmsCount: 12,
+      articlesCount: CLIENT_ARTICLE_WINDOW,
+    }).length === 0
+  );
+  check(
+    'fallback tops up a hydrated 50-item #seo-lists payload',
+    JSON.stringify(
+      getRestFallbackTargets({ filmsCount: 12, articlesCount: 50 })
+    ) === JSON.stringify(['articles'])
   );
   check(
     'fallback fetches both collections when both are empty',
@@ -329,12 +341,16 @@ function testFallbackDecision(): void {
       JSON.stringify(['films', 'articles'])
   );
   check(
-    'fallback fetches only the empty films collection',
-    JSON.stringify(getRestFallbackTargets({ filmsCount: 0, articlesCount: 9 })) ===
-      JSON.stringify(['films'])
+    'fallback fetches only films when articles are already full',
+    JSON.stringify(
+      getRestFallbackTargets({
+        filmsCount: 0,
+        articlesCount: CLIENT_ARTICLE_WINDOW,
+      })
+    ) === JSON.stringify(['films'])
   );
   check(
-    'fallback fetches only the empty articles collection',
+    'fallback fetches only articles when films exist but articles are short',
     JSON.stringify(getRestFallbackTargets({ filmsCount: 7, articlesCount: 0 })) ===
       JSON.stringify(['articles'])
   );

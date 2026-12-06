@@ -50,6 +50,8 @@ import { useRestDataFallback, mergeArticleCollections } from '../hooks/useRestDa
 import { readSeoLists } from '../utils/seoPrefetch';
 import type { SeoListsPayload } from '../utils/seoPrefetch';
 import { normalizeRestArticle, normalizeRestFilm } from '../utils/firestoreRestClient';
+import { CLIENT_ARTICLE_WINDOW } from '../utils/articleWindow';
+import { routeNeedsFullArticleBodies } from '../utils/articleLoadMode';
 import { readFilmsCache, writeFilmsCache, FILMS_CACHE_TTL_MS } from '../utils/filmsCache';
 import { isArticlePublished, shouldKeepSeoList, shouldSkipLoadingFlag } from '../lib/edge/firestoreRest';
 import {
@@ -594,29 +596,6 @@ const getInitialSeoLists = (): SeoListsPayload | null => {
 };
 
 /**
- * Routes whose UI reads article `content`/`contentJson` need the full SDK
- * documents. Public list pages and article detail use the light REST list;
- * ArticleDetailPage fetches its own full document when a body is missing.
- */
-const ARTICLE_BODY_ROUTE_PREFIXES = [
-  '/admin',
-  '/cms',
-  '/workspace',
-  '/writer',
-  '/penulis',
-  '/tulis-artikel',
-  '/write-article',
-  '/search',
-];
-
-const routeNeedsFullArticleBodies = (pathname: string): boolean => {
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  return ARTICLE_BODY_ROUTE_PREFIXES.some(
-    prefix => path === prefix || path.startsWith(`${prefix}/`)
-  );
-};
-
-/**
  * Admin catalog surfaces (AdminCatalogManager, AdminTmdbSyncModal, batch TMDB
  * import) read film objects from context and write fields back to Firestore.
  * A slim cached film (detailsDeferred: true) lacks castDetails/crewDetails/
@@ -809,8 +788,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Full-body routes must never render the light REST list in editor/CMS UI.
   // Until refreshArticles() delivers full documents, those routes see an empty list.
   const [fullArticlesLoaded, setFullArticlesLoaded] = useState(false);
-  // CMS-only pagination state. The public article list stays capped at the
-  // newest 50; the CMS walks the whole collection on demand.
+  // CMS-only pagination state. The public article list stays capped at
+  // CLIENT_ARTICLE_WINDOW; the CMS walks the whole collection on demand.
   const cmsArticlesLastDocRef = useRef<QueryDocumentSnapshot | null>(null);
   const cmsArticlesExhaustedRef = useRef(false);
   const isFetchingCmsArticlesRef = useRef(false);
@@ -1339,9 +1318,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return fetchPromise;
   }, [initialCachedFilms]);
 
-  // Public fetch: 50 newest by publishedAtTimestamp, plus a small featured
-  // query with NO orderBy (so no composite index is needed and documents
-  // missing publishedAtTimestamp are still included).
+  // Public fetch: CLIENT_ARTICLE_WINDOW newest by publishedAtTimestamp, plus a
+  // small featured query with NO orderBy (so no composite index is needed and
+  // documents missing publishedAtTimestamp are still included).
   const refreshArticles = useCallback(async () => {
     const resetCmsArticlePagination = () => {
       cmsArticlesLastDocRef.current = null;
@@ -1352,9 +1331,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const fetchMainArticles = async (): Promise<{ fetched: Article[]; keepSeo: boolean } | null> => {
       let snapshot;
       try {
-        snapshot = await getDocs(query(collection(db, 'articles'), orderBy('publishedAtTimestamp', 'desc'), limit(50)));
+        snapshot = await getDocs(query(collection(db, 'articles'), orderBy('publishedAtTimestamp', 'desc'), limit(CLIENT_ARTICLE_WINDOW)));
       } catch (orderErr) {
-        snapshot = await getDocs(query(collection(db, 'articles'), limit(50)));
+        snapshot = await getDocs(query(collection(db, 'articles'), limit(CLIENT_ARTICLE_WINDOW)));
       }
 
       const articleMap = new Map<string, Article>();
@@ -1418,7 +1397,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
 
       if (cmsPagingActiveRef.current) {
-        // CMS pages are already in state: merge the fresh newest-50 + featured
+        // CMS pages are already in state: merge the fresh window + featured
         // snapshot into the existing list and keep the paging cursor/flags.
         const fresh = mainResult
           ? mergeArticleCollections(mainResult.fetched, featuredArticles)
@@ -1428,7 +1407,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('[AppContext] Empty articles snapshot ignored: #seo-lists already hydrated the list.');
         setArticles(prev => mergeArticleCollections(prev, featuredArticles));
       } else if (mainResult) {
-        // Replace the public list with the newest 50, then merge featured
+        // Replace the public list with the newest window, then merge featured
         // documents by id so old featured entries stay resolvable.
         setArticles(mergeArticleCollections(mainResult.fetched, featuredArticles));
       } else {
@@ -1632,8 +1611,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void refreshFilms();
   }, [location.pathname, films, refreshFilms]);
 
-  // Full article documents are only loaded on editor/CMS/admin/search routes.
-  // Public routes get the light REST projection through the fallback hook.
+  // Full article documents are only loaded on editor/CMS/admin routes.
+  // Public routes (including /search) get the light REST projection through the
+  // fallback hook.
   useEffect(() => {
     if (needsFullArticleBodies) {
       refreshArticles();

@@ -18,13 +18,15 @@ import { normalizeFilmType } from './filmType';
 import { normalizeArticleCategory } from './articleCategory';
 import { normalizeCategorySlug } from '../content/categoryPages';
 import { isArticleCounted } from './categoryIndexing';
+import { CLIENT_ARTICLE_WINDOW } from './articleWindow';
 
 export type RestCollection = 'films' | 'articles';
 
 const REST_PAGE_SIZE = 300;
 const MAX_REST_PAGES = 5;
 const REST_TIMEOUT_MS = 15000;
-const MAX_REST_ARTICLES = 50;
+/** Must stay in sync with the SDK window in AppContext. */
+const MAX_REST_ARTICLES = CLIENT_ARTICLE_WINDOW;
 const MAX_REST_FEATURED_ARTICLES = 50;
 /** A single hub is small; 500 leaves headroom while bounding the read. */
 const MAX_CATEGORY_ARTICLES = 500;
@@ -131,11 +133,12 @@ export async function fetchCollectionViaRest(
   const maskFilms = collection === 'films' && !isAdminRoute();
   const endpoint = `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${encodeURIComponent(FIRESTORE_API_KEY)}`;
 
-  // Articles ask for the newest 50 only. Firestore omits documents that lack
-  // the orderBy field, so an empty/failed ordered query retries once without
-  // orderBy and falls back to the legacy paging loop (mirrors the SDK path in
-  // AppContext.refreshArticles). The separate featured query runs in parallel
-  // and has no orderBy, so old featured articles are still returned.
+  // Articles ask for the newest CLIENT_ARTICLE_WINDOW only. Firestore omits
+  // documents that lack the orderBy field, so an empty/failed ordered query
+  // retries once without orderBy and falls back to the legacy paging loop
+  // (mirrors the SDK path in AppContext.refreshArticles). The separate featured
+  // query runs in parallel and has no orderBy, so old featured articles are
+  // still returned.
   let orderedArticles = collection === 'articles';
   let pagesToFetch = orderedArticles ? 1 : MAX_REST_PAGES;
   let usedLegacyArticlePaging = false;
@@ -206,7 +209,7 @@ export async function fetchCollectionViaRest(
 
     // The legacy article paging already walks the whole collection, so the
     // featured read is redundant there. Otherwise append featured docs that
-    // fall outside the newest 50 (deduped by id).
+    // fall outside the newest window (deduped by id).
     if (collection === 'articles' && !usedLegacyArticlePaging) {
       const featuredRawDocs = await featuredDocsPromise;
       const seenIds = new Set(
@@ -406,7 +409,8 @@ function normalizeRestArticleDoc(doc: Record<string, any>): Article | null {
 /**
  * Normalises a single article document (drafts, trash and future scheduled
  * articles return null) or a whole collection. Collection input is deduped by
- * id, sorted newest first exactly like refreshArticles(), and capped at 50.
+ * id, sorted newest first exactly like refreshArticles(), and capped at
+ * CLIENT_ARTICLE_WINDOW plus older featured extras.
  */
 export function normalizeRestArticle(
   docs: ReadonlyArray<Record<string, any>>
@@ -426,9 +430,9 @@ export function normalizeRestArticle(
 
     if (sorted.length <= MAX_REST_ARTICLES) return sorted;
 
-    // Keep the public list capped at the newest 50, then append up to 20
-    // featured articles that fall outside that window so the homepage
-    // Featured section can still resolve old featured entries.
+    // Keep the public list capped at the shared window, then append up to
+    // MAX_REST_FEATURED_ARTICLES featured articles that fall outside it so the
+    // homepage Featured section can still resolve old featured entries.
     const limited = sorted.slice(0, MAX_REST_ARTICLES);
     const seen = new Set(limited.map(article => article.id));
     const featuredExtras: Article[] = [];

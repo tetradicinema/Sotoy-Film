@@ -30,6 +30,7 @@ import { FilmItem, Article, BuzzPost, User } from '../../types';
 import { searchTmdbFilms, TmdbSearchResultItem, searchTmdbPeople, TmdbPersonSearchItem } from '../../utils/tmdbHelper';
 import { DEFAULT_AVATAR, DEFAULT_POSTER, DEFAULT_COVER } from '../../data/mockData';
 import { resolveAuthor } from '../../utils/resolveAuthor';
+import { articleMatchesSearch } from '../../utils/articleSearchMatch';
 
 interface GlobalSearchBarProps {
   isMobile?: boolean;
@@ -501,24 +502,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
 
     // 2. Filter Articles
     const articleResults = publishedArticles
-      .filter(art => {
-        const matchTitle = art.title.toLowerCase().includes(q);
-        const matchExcerpt = art.excerpt.toLowerCase().includes(q);
-        const matchContent = art.content.toLowerCase().includes(q);
-        const matchCategory = art.category.toLowerCase().includes(q) || art.subCategory.toLowerCase().includes(q);
-        const matchTags = art.tags.some(t => t.toLowerCase().includes(q));
-        const matchAuthor = art.author.name.toLowerCase().includes(q);
-
-        const allTerms = terms.every(
-          t =>
-            art.title.toLowerCase().includes(t) ||
-            art.category.toLowerCase().includes(t) ||
-            art.tags.some(tg => tg.toLowerCase().includes(t)) ||
-            art.author.name.toLowerCase().includes(t)
-        );
-
-        return matchTitle || matchExcerpt || matchContent || matchCategory || matchTags || matchAuthor || allTerms;
-      })
+      .filter(art => articleMatchesSearch(art, q, terms))
       .sort((a, b) => {
         const aStarts = a.title.toLowerCase().startsWith(q);
         const bStarts = b.title.toLowerCase().startsWith(q);
