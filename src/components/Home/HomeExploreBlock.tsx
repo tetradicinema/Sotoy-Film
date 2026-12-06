@@ -10,6 +10,14 @@ import {
   ContentCategoryMobileMenu,
   CATEGORY_OPTIONS,
 } from './ContentCategoryMobileMenu';
+import {
+  HOME_EXPLORE_INITIAL_VISIBLE,
+  hasMoreArticles,
+  nextVisibleCount,
+  remainingArticleCount,
+  visibleArticleCount,
+  visibleCountAfterTabChange,
+} from '../../utils/homeExploreVisibility';
 
 interface HomeCategoryArticleItemProps {
   article: Article;
@@ -138,6 +146,7 @@ export const HomeExploreBlock: React.FC = () => {
   } = useApp();
 
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<MainCategory | 'all'>('all');
+  const [visibleCount, setVisibleCount] = useState(HOME_EXPLORE_INITIAL_VISIBLE);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
   // Compute article count per category for drawer display
@@ -165,6 +174,23 @@ export const HomeExploreBlock: React.FC = () => {
   const filteredArticles = selectedCategoryTab === 'all'
     ? publishedArticles
     : publishedArticles.filter((a) => a.category === selectedCategoryTab);
+
+  const handleCategoryChange = (nextTab: MainCategory | 'all') => {
+    setVisibleCount((current) =>
+      visibleCountAfterTabChange(selectedCategoryTab, nextTab, current)
+    );
+    setSelectedCategoryTab(nextTab);
+  };
+
+  const shownArticles = filteredArticles.slice(
+    0,
+    visibleArticleCount(filteredArticles.length, visibleCount)
+  );
+  const remainingCount = remainingArticleCount(
+    filteredArticles.length,
+    visibleCount
+  );
+  const canLoadMore = hasMoreArticles(filteredArticles.length, visibleCount);
 
   return (
     <section id="explore-categories-section" aria-labelledby="heading-explore-categories">
@@ -211,7 +237,7 @@ export const HomeExploreBlock: React.FC = () => {
               <button
                 key={cat.id}
                 id={buttonIdMap[cat.id]}
-                onClick={() => setSelectedCategoryTab(cat.id)}
+                onClick={() => handleCategoryChange(cat.id)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   isCatActive
                     ? 'bg-white/[0.12] text-white shadow-sm'
@@ -247,7 +273,7 @@ export const HomeExploreBlock: React.FC = () => {
 
         {/* Articles List */}
         <div className="space-y-4">
-          {filteredArticles.slice(0, 7).map((article) => (
+          {shownArticles.map((article) => (
             <HomeCategoryArticleItem
               key={article.id}
               article={article}
@@ -256,6 +282,22 @@ export const HomeExploreBlock: React.FC = () => {
             />
           ))}
         </div>
+
+        {canLoadMore && (
+          <div className="flex justify-center">
+            <button
+              id="explore-load-more"
+              type="button"
+              onClick={() => setVisibleCount((current) => nextVisibleCount(current))}
+              aria-label={`Muat lebih banyak artikel, ${remainingCount} lagi`}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-black/40 hover:bg-black/60 border border-white/[0.10] hover:border-white/20 text-xs font-semibold text-white transition-all active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 cursor-pointer"
+            >
+              <span>Muat lebih banyak</span>
+              <span className="text-slate-400 font-normal">({remainingCount} lagi)</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+          </div>
+        )}
 
         {/* In-feed Ad Banner Slot */}
         <AdBannerSlot variant="infeed" />
@@ -266,7 +308,7 @@ export const HomeExploreBlock: React.FC = () => {
         isOpen={isMobileDrawerOpen}
         onClose={() => setIsMobileDrawerOpen(false)}
         selectedCategory={selectedCategoryTab}
-        onSelectCategory={(cat) => setSelectedCategoryTab(cat)}
+        onSelectCategory={handleCategoryChange}
         categoryCounts={categoryCounts}
       />
     </section>
