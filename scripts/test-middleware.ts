@@ -3361,6 +3361,35 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       subQualifiedRobots.meta === '' && subQualifiedRobots.header === 'all'
     );
 
+    // A known sub with zero published articles must be noindex once counts were
+    // fetched successfully: the missing key means 0, not fail-open.
+    articleListOverride.documents = [
+      categoryArticle('gear-1', 'cinema-gear', 'gear-news'),
+      categoryArticle('gear-2', 'cinema-gear', 'gear-news'),
+      categoryArticle('gear-3', 'cinema-gear', 'gear-news'),
+      categoryArticle('gear-4', 'cinema-gear', 'gear-news'),
+    ];
+    clearSeoListsCache();
+
+    const gearHubResponse = await middleware(botRequest('/kategori/cinema-gear'));
+    const gearHubHtml = await gearHubResponse.text();
+    const gearHubRobots = robotsOf(gearHubResponse, gearHubHtml);
+    check(
+      'cinema-gear hub with 4 articles is indexable',
+      gearHubRobots.meta === '' && gearHubRobots.header === 'all'
+    );
+
+    const emptySubResponse = await middleware(
+      botRequest('/kategori/cinema-gear/gear-reviews')
+    );
+    const emptySubHtml = await emptySubResponse.text();
+    const emptySubRobots = robotsOf(emptySubResponse, emptySubHtml);
+    check(
+      'known sub with zero articles is noindex in meta and X-Robots-Tag',
+      emptySubRobots.meta === 'noindex, follow' &&
+        emptySubRobots.header === 'noindex, follow'
+    );
+
     // Unknown taxonomy is a real 404, not a silent fallback to Movies.
     for (const path of ['/kategori/unknown', '/kategori/movies/producing']) {
       const notFoundResponse = await middleware(botRequest(path));

@@ -26,11 +26,13 @@ import { generateBreadcrumbSchema } from '../../utils/schemaHelpers';
 import { buildCategoryBreadcrumbs, toSchemaItems } from '../../utils/breadcrumbs';
 import { normalizeArticleCategory } from '../../utils/articleCategory';
 import {
+  CATEGORY_SLUGS,
   getCategoryContent,
   normalizeCategorySlug,
 } from '../../content/categoryPages';
 import {
   countArticlesByCategory,
+  normalizeCategoryCounts,
   resolveClientCategoryRobots,
 } from '../../utils/categoryIndexing';
 import { useCategoryArticles } from '../../hooks/useCategoryArticles';
@@ -88,19 +90,22 @@ export const CategoryPage: React.FC = () => {
     [sourceArticles]
   );
 
-  const hubCount = categoryCounts.hubs[currentCategory] || 0;
-  const subCount = currentSubCategory
-    ? categoryCounts.subs[`${currentCategory}/${currentSubCategory}`] || 0
-    : 0;
+  // Once the full hub read succeeds, a missing key means "no published
+  // articles" rather than "count unavailable". Fill every known sub of this hub
+  // (and the hub total) with zero before deriving robots.
+  const readyCategoryCounts = useMemo(
+    () =>
+      categoryStatus === 'ready'
+        ? normalizeCategoryCounts(categoryCounts, CATEGORY_SLUGS)
+        : null,
+    [categoryStatus, categoryCounts]
+  );
 
-  // The edge passes the raw lookup value to resolveCategoryIndexing, so a
-  // missing key (a sub-category with zero articles) is treated as "count
-  // unavailable" and fails open. Mirror that exactly; only the displayed pill
-  // numbers below coerce the missing value to zero.
-  const hubCountForRobots = categoryCounts.hubs[currentCategory];
-  const subCountForRobots = currentSubCategory
-    ? categoryCounts.subs[`${currentCategory}/${currentSubCategory}`]
-    : undefined;
+  const countSource = readyCategoryCounts ?? categoryCounts;
+  const hubCount = countSource.hubs[currentCategory] ?? 0;
+  const subCount = currentSubCategory
+    ? countSource.subs[`${currentCategory}/${currentSubCategory}`] ?? 0
+    : 0;
 
   // Category visual metadata
   const categoryMetadata: Record<

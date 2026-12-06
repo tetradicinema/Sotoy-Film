@@ -17,11 +17,15 @@ import {
 import { injectMetaTags, injectRootContent, injectPrefetchData, injectSeoLists, buildArticleBodyHtml, buildAuthorBodyHtml, buildFilmBodyHtml, buildAboutPageBodyHtml, buildEditorialGuidelinesBodyHtml, buildBusinessInquiriesBodyHtml, FALLBACK_HTML_TEMPLATE } from './src/lib/edge/metaInjection.js';
 import {
   CATEGORY_HUB_LABELS,
+  CATEGORY_SLUGS,
   getCategoryContent,
   normalizeCategorySlug,
   type CategoryContent,
 } from './src/content/categoryPages.js';
-import { resolveCategoryIndexing } from './src/utils/categoryIndexing.js';
+import {
+  normalizeCategoryCounts,
+  resolveCategoryIndexing,
+} from './src/utils/categoryIndexing.js';
 import { buildCategoryBodyHtml } from './src/lib/edge/categoryBody.js';
 import { buildPrivacyPolicyBodyHtml } from './src/lib/edge/staticPageBody.js';
 import {
@@ -494,11 +498,18 @@ async function buildStaticRouteResponse(
     // cache; this call therefore reuses that scan instead of issuing a second
     // Firestore query.
     const counts = await fetchCategoryArticleCounts();
+    // A successful read with a missing key means zero articles. Only a null
+    // counts result (the read failed) is allowed to fail open.
+    const normalizedCounts = counts
+      ? normalizeCategoryCounts(counts, CATEGORY_SLUGS)
+      : null;
     const indexing = resolveCategoryIndexing({
       isHub: categoryInfo.isHub,
-      hubCount: counts?.hubs[categoryInfo.hub],
+      hubCount: normalizedCounts?.hubs[categoryInfo.hub],
       subCount: categoryInfo.subCategory
-        ? counts?.subs[`${categoryInfo.hub}/${categoryInfo.subCategory}`]
+        ? normalizedCounts?.subs[
+            `${categoryInfo.hub}/${categoryInfo.subCategory}`
+          ]
         : undefined,
     });
 

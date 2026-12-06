@@ -225,6 +225,33 @@ export function resolveCategoryIndexing(input: {
 export type CategoryDataStatus = 'loading' | 'ready' | 'error';
 
 /**
+ * Fills zero for every known hub and `hub/sub` in `taxonomy`.
+ *
+ * Use this only when the article read succeeded. A missing key then means the
+ * category has no published articles, not that the count is unavailable. When
+ * the read itself failed, callers must keep the raw (possibly empty) counts and
+ * fail open instead of calling this normalizer.
+ */
+export function normalizeCategoryCounts(
+  counts: CategoryCountSummary,
+  taxonomy: Record<string, readonly string[]>
+): CategoryCountSummary {
+  const hubs: Record<string, number> = {};
+  const subs: Record<string, number> = {};
+
+  for (const hub of Object.keys(taxonomy)) {
+    hubs[hub] = normalizeCount(counts.hubs[hub]) ?? 0;
+
+    for (const sub of taxonomy[hub]) {
+      const key = `${hub}/${sub}`;
+      subs[key] = normalizeCount(counts.subs[key]) ?? 0;
+    }
+  }
+
+  return { hubs, subs };
+}
+
+/**
  * Robots directive the React category page is allowed to emit.
  *
  * The edge always decides from the full collection. The client only has full
@@ -232,8 +259,9 @@ export type CategoryDataStatus = 'loading' | 'ready' | 'error';
  * - `loading` / `error` => `undefined`: emit no client tag at all. The edge
  *   decision (and any non-Helmet tag it injected) stands untouched, so the
  *   client can never contradict an edge-indexable page.
- * - `ready` => the same rule as the edge. An indexable page emits no tag
- *   (`index, follow` is never rendered); a non-indexable page emits
+ * - `ready` => the same rule as the edge. A missing count means zero (the read
+ *   succeeded and the category simply has no articles). An indexable page emits
+ *   no tag (`index, follow` is never rendered); a non-indexable page emits
  *   `noindex, follow`.
  */
 export function resolveClientCategoryRobots(input: {
@@ -244,6 +272,12 @@ export function resolveClientCategoryRobots(input: {
 }): string | undefined {
   if (input.status !== 'ready') return undefined;
 
-  const decision = resolveCategoryIndexing(input);
+  // Full counts are available in the `ready` state, so an absent key is a real
+  // zero. Only loading/error (handled above) may fail open.
+  const decision = resolveCategoryIndexing({
+    isHub: input.isHub,
+    hubCount: input.hubCount ?? 0,
+    subCount: input.subCount ?? 0,
+  });
   return decision.indexable ? undefined : decision.robots;
 }

@@ -4,11 +4,13 @@ import {
   isArticleCounted,
   isHubIndexable,
   isSubCategoryIndexable,
+  normalizeCategoryCounts,
   resolveCategoryIndexing,
+  resolveClientCategoryRobots,
   CATEGORY_INDEX_ROBOTS,
   CATEGORY_NOINDEX_ROBOTS,
 } from '../src/utils/categoryIndexing';
-import { normalizeCategorySlug } from '../src/content/categoryPages';
+import { CATEGORY_SLUGS, normalizeCategorySlug } from '../src/content/categoryPages';
 
 let passed = 0;
 let failed = 0;
@@ -58,6 +60,46 @@ assert(
 assert(
   !isSubCategoryIndexable(2, null),
   'a known sub count below the threshold stays noindex even without a hub total'
+);
+
+// Successful reads normalize missing keys to zero: a known sub with no
+// articles is noindex. This is the client `ready` state, not fail-open.
+const normalizedReady = normalizeCategoryCounts(
+  {
+    hubs: { 'cinema-gear': 4 },
+    subs: { 'cinema-gear/gear-news': 4 },
+  },
+  CATEGORY_SLUGS
+);
+assert(
+  normalizedReady.hubs['cinema-gear'] === 4,
+  'normalized ready counts keep the fetched hub total'
+);
+assert(
+  normalizedReady.subs['cinema-gear/gear-reviews'] === 0,
+  'normalized ready counts default a missing sub key to zero'
+);
+assert(
+  normalizeCategoryCounts({ hubs: {}, subs: {} }, CATEGORY_SLUGS).hubs.movies === 0,
+  'normalized ready counts default a missing hub total to zero'
+);
+assert(
+  resolveClientCategoryRobots({
+    status: 'ready',
+    isHub: false,
+    hubCount: normalizedReady.hubs['cinema-gear'],
+    subCount: normalizedReady.subs['cinema-gear/gear-reviews'],
+  }) === CATEGORY_NOINDEX_ROBOTS,
+  'ready client robots mark an empty normalized sub noindex'
+);
+assert(
+  resolveClientCategoryRobots({
+    status: 'loading',
+    isHub: false,
+    hubCount: normalizedReady.hubs['cinema-gear'],
+    subCount: normalizedReady.subs['cinema-gear/gear-reviews'],
+  }) === undefined,
+  'loading client robots still fail open for the same empty sub'
 );
 
 // Robots directives must agree between meta and X-Robots-Tag.
