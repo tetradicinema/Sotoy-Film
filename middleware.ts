@@ -27,6 +27,7 @@ import {
   resolveCategoryIndexing,
 } from './src/utils/categoryIndexing.js';
 import { buildCategoryBodyHtml } from './src/lib/edge/categoryBody.js';
+import { buildHomeBodyHtml } from './src/lib/edge/homeBody.js';
 import { buildPrivacyPolicyBodyHtml } from './src/lib/edge/staticPageBody.js';
 import {
   buildPeopleListBodyHtml,
@@ -576,9 +577,14 @@ async function buildStaticRouteResponse(
     }
   }
 
-  // Shared editorial pages: the crawler body comes from the same module the
-  // React pages render, so bots and humans see identical text.
-  if (isAboutPage) {
+  // The homepage body reuses the articles already fetched for #seo-lists.
+  // A failed article fetch leaves the array null and still renders the
+  // heading, intro, category links, and legal links.
+  if (cleanPath === '/') {
+    finalHtml = injectRootContent(finalHtml, buildHomeBodyHtml({ articles }));
+  } else if (isAboutPage) {
+    // Shared editorial pages: the crawler body comes from the same module the
+    // React pages render, so bots and humans see identical text.
     finalHtml = injectRootContent(finalHtml, buildAboutPageBodyHtml());
   } else if (isEditorialGuidelines) {
     finalHtml = injectRootContent(finalHtml, buildEditorialGuidelinesBodyHtml());

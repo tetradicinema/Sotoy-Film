@@ -3610,6 +3610,191 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     }
   }
 
+  // Homepage crawler body: one h1, hub/legal links, newest 20 articles
+  {
+    clearSeoListsCache();
+    articleListOverride.documents = null;
+
+    const homeResponse = await middleware(botRequest('/'));
+    const homeHtml = await homeResponse.text();
+    const homeRoot = getRootContent(homeHtml);
+
+    check('bot / returns 200', homeResponse.status === 200);
+    check(
+      'bot / has exactly one h1',
+      countMatches(homeRoot, /<h1\b/gi) === 1 &&
+        homeRoot.includes('<h1>Sotoy Film: Ulasan, Berita, dan Kritik Film</h1>')
+    );
+    check(
+      'bot / intro matches the site description',
+      homeRoot.includes(
+        `<p>${escapeHtml(STATIC_ROUTE_METADATA_CONFIG['/'].description)}</p>`
+      )
+    );
+
+    const homeHubHrefs = [
+      '/kategori/movies',
+      '/kategori/series',
+      '/kategori/animation',
+      '/kategori/cinema-gear',
+      '/kategori/film-studies',
+    ];
+    check(
+      'bot / links exactly the five category hubs',
+      countMatches(homeRoot, /href=["']\/kategori\/[^"']+["']/gi) === 5 &&
+        homeHubHrefs.every(href => homeRoot.includes(`href="${href}"`))
+    );
+
+    const homeLegalHrefs = [
+      '/tentang-kami',
+      '/pedoman-redaksi',
+      '/kebijakan-privasi',
+      '/kontak-bisnis',
+    ];
+    check(
+      'bot / links the four about/legal pages',
+      homeLegalHrefs.every(href => homeRoot.includes(`href="${href}"`))
+    );
+    check(
+      'bot / has exactly one canonical equal to the current value',
+      countMatches(homeHtml, /rel=["']canonical["']/gi) === 1 &&
+        getCanonicalHref(homeHtml) === 'https://www.sotoyfilm.my.id'
+    );
+    check('bot / still embeds #seo-lists', extractSeoLists(homeHtml) !== null);
+    check('bot / body keeps balanced tags', hasBalancedTags(homeRoot));
+
+    // Default fixture: one published article plus a draft and a future
+    // scheduled article that must never reach the body.
+    check(
+      'bot / article list excludes drafts and future-scheduled articles',
+      homeRoot.includes('href="/artikel/published-article"') &&
+        !homeRoot.includes('/artikel/draft-article') &&
+        !homeRoot.includes('/artikel/scheduled-future-article')
+    );
+
+    // 25 published articles (plus excluded statuses) must render the 20 newest
+    // in order. The override is shuffled so the edge sort is exercised.
+    const homeArticleDoc = (
+      id: string,
+      publishedAt: string,
+      status = 'published',
+      scheduledAt?: string
+    ) => ({
+      name: `projects/test/databases/(default)/documents/articles/${id}`,
+      fields: {
+        id: { stringValue: id },
+        title: { stringValue: `Article ${id}` },
+        slug: { stringValue: id },
+        status: { stringValue: status },
+        category: { stringValue: 'movies' },
+        publishedAt: { stringValue: publishedAt },
+        publishedAtTimestamp: { stringValue: publishedAt },
+        ...(scheduledAt ? { scheduledAt: { stringValue: scheduledAt } } : {}),
+      },
+    });
+
+    const publishedDocs = Array.from({ length: 25 }, (_, index) => {
+      const day = String(index + 1).padStart(2, '0');
+      return homeArticleDoc(`home-${day}`, `2026-11-${day}T09:00:00.000Z`);
+    });
+    articleListOverride.documents = [
+      publishedDocs[12],
+      publishedDocs[3],
+      homeArticleDoc('home-draft', '2026-12-05T09:00:00.000Z', 'draft'),
+      ...publishedDocs.filter((_, index) => index !== 12 && index !== 3),
+      homeArticleDoc('home-trash', '2026-12-05T09:00:00.000Z', 'trash'),
+      homeArticleDoc(
+        'home-future',
+        '2026-12-05T09:00:00.000Z',
+        'scheduled',
+        '2099-01-01T00:00:00.000Z'
+      ),
+    ];
+    clearSeoListsCache();
+
+    const manyResponse = await middleware(botRequest('/'));
+    const manyHtml = await manyResponse.text();
+    const manyRoot = getRootContent(manyHtml);
+    const articleHrefs = Array.from(
+      manyRoot.matchAll(/href=["']\/artikel\/([^"']+)["']/gi),
+      match => match[1]
+    );
+    const expectedHrefs = Array.from(
+      { length: 20 },
+      (_, index) => `home-${String(25 - index).padStart(2, '0')}`
+    );
+
+    check(
+      'bot / lists exactly the 20 newest published articles in order',
+      JSON.stringify(articleHrefs) === JSON.stringify(expectedHrefs)
+    );
+    check(
+      'bot / omits draft, trash, and future-scheduled articles',
+      !manyRoot.includes('/artikel/home-draft') &&
+        !manyRoot.includes('/artikel/home-trash') &&
+        !manyRoot.includes('/artikel/home-future')
+    );
+
+    // An empty articles list must still fail open: heading, intro, hub links,
+    // and legal links render, and #seo-lists stays present with no articles.
+    articleListOverride.documents = [];
+    clearSeoListsCache();
+
+    const emptyResponse = await middleware(botRequest('/'));
+    const emptyHtml = await emptyResponse.text();
+    const emptyRoot = getRootContent(emptyHtml);
+    const emptyLists = extractSeoLists(emptyHtml);
+
+    check(
+      'bot / with an empty article list still renders h1, intro, hubs, and legal links',
+      emptyResponse.status === 200 &&
+        countMatches(emptyRoot, /<h1\b/gi) === 1 &&
+        emptyRoot.includes(
+          `<p>${escapeHtml(STATIC_ROUTE_METADATA_CONFIG['/'].description)}</p>`
+        ) &&
+        homeHubHrefs.every(href => emptyRoot.includes(`href="${href}"`)) &&
+        homeLegalHrefs.every(href => emptyRoot.includes(`href="${href}"`))
+    );
+    check(
+      'bot / with an empty article list renders no article links',
+      !emptyRoot.includes('/artikel/')
+    );
+    check(
+      'bot / with an empty article list still embeds #seo-lists',
+      !!emptyLists && emptyLists.articles.length === 0
+    );
+
+    // A failed article fetch (null) must fail open the same way.
+    articleListOverride.documents = null;
+    listFetchFailure.articles = true;
+    clearSeoListsCache();
+
+    const failedResponse = await middleware(botRequest('/'));
+    const failedHtml = await failedResponse.text();
+    const failedRoot = getRootContent(failedHtml);
+    const failedLists = extractSeoLists(failedHtml);
+    listFetchFailure.articles = false;
+
+    check(
+      'bot / with a failed article fetch still renders h1, intro, hubs, and legal links',
+      failedResponse.status === 200 &&
+        countMatches(failedRoot, /<h1\b/gi) === 1 &&
+        homeHubHrefs.every(href => failedRoot.includes(`href="${href}"`)) &&
+        homeLegalHrefs.every(href => failedRoot.includes(`href="${href}"`))
+    );
+    check(
+      'bot / with a failed article fetch renders no article links',
+      !failedRoot.includes('/artikel/')
+    );
+    check(
+      'bot / with a failed article fetch still embeds the film list',
+      !!failedLists && failedLists.films.length > 0
+    );
+
+    articleListOverride.documents = null;
+    clearSeoListsCache();
+  }
+
   // One failed list fetch still injects the other; both failing inject nothing
   {
     clearSeoListsCache();
