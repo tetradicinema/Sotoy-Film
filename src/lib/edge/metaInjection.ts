@@ -938,10 +938,54 @@ function buildArticleRelatedHtml(data: Record<string, any>): string {
   return links.length ? `<p>Related: ${links.join(' ')}</p>` : '';
 }
 
+export interface ArticleAlsoReadLink {
+  id?: string | null;
+  slug?: string | null;
+  title?: string | null;
+}
+
+const ARTICLE_ALSO_READ_LIMIT = 5;
+
+/**
+ * "Baca juga" links supplied by the middleware from the shared category scan.
+ * Only allowlisted preview fields are rendered, duplicates are dropped, and an
+ * empty/missing list omits the whole section.
+ */
+function buildArticleAlsoReadHtml(
+  related: ArticleAlsoReadLink[] | null | undefined
+): string {
+  if (!Array.isArray(related) || related.length === 0) return '';
+
+  const items: string[] = [];
+  const seen = new Set<string>();
+
+  for (const item of related) {
+    if (!item || typeof item !== 'object') continue;
+    const id = toPlainText(item.id);
+    const slug = toPlainText(item.slug);
+    if (!id && !slug) continue;
+
+    const href = buildArticlePath({ id: id || slug, slug: slug || undefined });
+    if (!href || seen.has(href)) continue;
+    seen.add(href);
+
+    const label = toPlainText(item.title) || slug || id;
+    items.push(`<li><a href="${escapeHtml(href)}">${escapeHtml(label)}</a></li>`);
+    if (items.length >= ARTICLE_ALSO_READ_LIMIT) break;
+  }
+
+  if (items.length === 0) return '';
+  return `<h2>Baca juga</h2><ul>${items.join('')}</ul>`;
+}
+
 /**
  * Builds the structured article body injected inside #root for crawlers.
+ * `alsoRead` is the optional "Baca juga" list from the same category scan.
  */
-export function buildArticleBodyHtml(data: Record<string, any>): string {
+export function buildArticleBodyHtml(
+  data: Record<string, any>,
+  alsoRead?: ArticleAlsoReadLink[] | null
+): string {
   if (!data || typeof data !== 'object') return '';
 
   const parts: string[] = [];
@@ -988,11 +1032,13 @@ export function buildArticleBodyHtml(data: Record<string, any>): string {
   }
 
   const related = buildArticleRelatedHtml(data);
+  const alsoReadHtml = buildArticleAlsoReadHtml(alsoRead);
   const budget =
-    ARTICLE_TEXT_MAX_LENGTH - `<article>${parts.join('')}${related}</article>`.length;
+    ARTICLE_TEXT_MAX_LENGTH -
+    `<article>${parts.join('')}${alsoReadHtml}${related}</article>`.length;
   parts.push(capStructuredHtml(renderArticleContentHtml(data), budget));
 
-  return `<article>${parts.join('')}${related}</article>`;
+  return `<article>${parts.join('')}${alsoReadHtml}${related}</article>`;
 }
 
 export interface AuthorBodyProfile {

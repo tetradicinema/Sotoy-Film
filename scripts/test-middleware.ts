@@ -17,6 +17,11 @@ import { STATIC_ROUTE_METADATA_CONFIG, TWITTER_CREATOR, buildArticleMetadata } f
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
 import { injectMetaTags, buildArticleBodyHtml, escapeHtml } from '../src/lib/edge/metaInjection.js';
 import {
+  SITE_FOOTER_LINKS,
+  SITE_NAV_LINKS,
+} from '../src/lib/edge/siteChrome.js';
+import { readFileSync } from 'node:fs';
+import {
   BUSINESS_COLLABORATION_FORMATS,
   BUSINESS_POLICY_SECTION,
   EDITORIAL_GUIDELINES_CONTENT,
@@ -624,6 +629,33 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
         headers: { 'content-type': 'application/json' }
       });
     }
+  }
+
+  if (urlStr.includes('/documents/articles/related-current')) {
+    return new Response(JSON.stringify({
+      name: 'projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/related-current',
+      fields: {
+        id: { stringValue: 'related-current' },
+        title: { stringValue: 'Related Current Article' },
+        status: { stringValue: 'published' },
+        slug: { stringValue: 'related-current' },
+        excerpt: { stringValue: 'Current article excerpt.' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+        publishedAt: { stringValue: '2026-12-01T09:00:00.000Z' },
+        content: { stringValue: 'Current article body.' },
+        author: {
+          mapValue: {
+            fields: {
+              name: { stringValue: 'Raka Pratama' }
+            }
+          }
+        }
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
   }
 
   if (urlStr.includes('/documents/articles/published-article')) {
@@ -1810,6 +1842,99 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       root.includes('<p>Oleh Raka Pratama</p>') && !root.includes('/user/')
     );
     check('article without authorId has no author.url in JSON-LD', schema?.author?.url === undefined);
+  }
+
+  // Article "Baca juga" links come from the shared category scan
+  {
+    const relatedDoc = (
+      id: string,
+      publishedAt: string,
+      status = 'published',
+      scheduledAt?: string
+    ) => ({
+      name: `projects/test/databases/(default)/documents/articles/${id}`,
+      fields: {
+        id: { stringValue: id },
+        title: { stringValue: `Article ${id}` },
+        slug: { stringValue: id },
+        status: { stringValue: status },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+        publishedAt: { stringValue: publishedAt },
+        publishedAtTimestamp: { stringValue: publishedAt },
+        ...(scheduledAt ? { scheduledAt: { stringValue: scheduledAt } } : {}),
+      },
+    });
+
+    articleListOverride.documents = [
+      relatedDoc('related-current', '2026-12-01T09:00:00.000Z'),
+      relatedDoc('related-newest', '2026-12-06T09:00:00.000Z'),
+      relatedDoc('related-2', '2026-12-05T09:00:00.000Z'),
+      relatedDoc('related-3', '2026-12-04T09:00:00.000Z'),
+      relatedDoc('related-4', '2026-12-03T09:00:00.000Z'),
+      relatedDoc('related-5', '2026-12-02T09:00:00.000Z'),
+      relatedDoc('related-6', '2026-11-30T09:00:00.000Z'),
+      relatedDoc('related-draft', '2026-12-07T09:00:00.000Z', 'draft'),
+      relatedDoc('related-trash', '2026-12-07T08:00:00.000Z', 'trash'),
+      relatedDoc(
+        'related-future',
+        '2026-12-07T07:00:00.000Z',
+        'scheduled',
+        '2099-01-01T00:00:00.000Z'
+      ),
+    ];
+    clearSeoListsCache();
+
+    const relatedHtml = await (await middleware(botRequest('/artikel/related-current'))).text();
+    const relatedRoot = getRootContent(relatedHtml);
+    const alsoReadBlock = /<h2>Baca juga<\/h2><ul>([\s\S]*?)<\/ul>/.exec(relatedRoot)?.[1] || '';
+    const alsoReadHrefs = Array.from(
+      alsoReadBlock.matchAll(/href="([^"]+)"/g),
+      match => match[1]
+    );
+
+    check(
+      'article bot body renders a Baca juga section',
+      relatedRoot.includes('<h2>Baca juga</h2>')
+    );
+    check(
+      'Baca juga lists at most five newest same-category links in order',
+      JSON.stringify(alsoReadHrefs) ===
+        JSON.stringify([
+          '/artikel/related-newest',
+          '/artikel/related-2',
+          '/artikel/related-3',
+          '/artikel/related-4',
+          '/artikel/related-5',
+        ])
+    );
+    check(
+      'Baca juga never links the current article',
+      !alsoReadHrefs.includes('/artikel/related-current')
+    );
+    check(
+      'Baca juga excludes draft, trash, and future-scheduled articles',
+      !alsoReadHrefs.some(href =>
+        /related-(draft|trash|future)$/.test(href)
+      )
+    );
+
+    // A failed/missing category scan omits the section without failing the page.
+    articleListOverride.documents = null;
+    listFetchFailure.articles = true;
+    clearSeoListsCache();
+    const noRelatedResponse = await middleware(botRequest('/artikel/related-current'));
+    const noRelatedRoot = getRootContent(await noRelatedResponse.text());
+    listFetchFailure.articles = false;
+    articleListOverride.documents = null;
+    clearSeoListsCache();
+
+    check(
+      'article bot body omits Baca juga when the category scan is unavailable',
+      noRelatedResponse.status === 200 &&
+        noRelatedRoot.includes('<h1>Related Current Article</h1>') &&
+        !noRelatedRoot.includes('<h2>Baca juga</h2>')
+    );
   }
 
   // Public author profiles (/user/:id)
@@ -3639,10 +3764,15 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       '/kategori/cinema-gear',
       '/kategori/film-studies',
     ];
+    // The homepage body and the injected nav both link the hubs, so count
+    // unique targets: exactly the five hub URLs plus the home link.
+    const homeUniqueHubHrefs = new Set(
+      Array.from(homeRoot.matchAll(/href=["'](\/kategori\/[^"']+)["']/gi), match => match[1])
+    );
     check(
-      'bot / links exactly the five category hubs',
-      countMatches(homeRoot, /href=["']\/kategori\/[^"']+["']/gi) === 5 &&
-        homeHubHrefs.every(href => homeRoot.includes(`href="${href}"`))
+      'bot / links exactly the five category hubs (unique targets)',
+      homeUniqueHubHrefs.size === 5 &&
+        homeHubHrefs.every(href => homeUniqueHubHrefs.has(href))
     );
 
     const homeLegalHrefs = [
@@ -3793,6 +3923,106 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
 
     articleListOverride.documents = null;
     clearSeoListsCache();
+  }
+
+  // Shared site chrome on every indexable crawler body
+  {
+    const chromePages = [
+      '/',
+      '/tentang-kami',
+      '/pedoman-redaksi',
+      '/kebijakan-privasi',
+      '/kontak-bisnis',
+      '/kategori/movies',
+      '/artikel/published-article',
+      '/user/author-1',
+    ];
+
+    for (const path of chromePages) {
+      const response = await middleware(botRequest(path));
+      const root = getRootContent(await response.text());
+      const navAt = root.indexOf('aria-label="Navigasi situs"');
+      const footerAt = root.indexOf('aria-label="Footer situs"');
+      const h1At = root.indexOf('<h1');
+      const h1CloseAt = root.indexOf('</h1>');
+
+      check(`${path} bot body has exactly one h1`, countMatches(root, /<h1\b/gi) === 1);
+      check(
+        `${path} bot body has site nav before the body`,
+        navAt >= 0 && h1At > navAt
+      );
+      check(
+        `${path} bot body has site footer after the body`,
+        footerAt >= 0 && footerAt > h1CloseAt
+      );
+      check(
+        `${path} chrome links every nav target`,
+        SITE_NAV_LINKS.every(link => root.includes(`href="${link.href}"`))
+      );
+      check(
+        `${path} chrome links every footer target`,
+        SITE_FOOTER_LINKS.every(link => root.includes(`href="${link.href}"`))
+      );
+    }
+  }
+
+  // Noindex bodies stay chrome-free
+  {
+    const noindexPages = [
+      '/film/breaking-bad',
+      '/person/287-brad-pitt',
+      '/franchise/119-the-lord-of-the-rings',
+      '/people',
+      '/user/author-empty',
+      '/film-database',
+      '/search',
+      '/panduan',
+    ];
+
+    for (const path of noindexPages) {
+      const response = await middleware(botRequest(path));
+      const root = getRootContent(await response.text());
+      const hasChrome =
+        root.includes('aria-label="Navigasi situs"') ||
+        root.includes('aria-label="Footer situs"');
+      check(`${path} noindex body is left without site chrome`, !hasChrome);
+    }
+  }
+
+  // The mirrored chrome list must match the real Footer.tsx links
+  {
+    const footerSource = readFileSync(
+      new URL('../src/components/Navigation/Footer.tsx', import.meta.url),
+      'utf8'
+    );
+    const footerHrefs = new Set<string>();
+    for (const match of footerSource.matchAll(/\bto=["'](\/[^"']*)["']/g)) {
+      footerHrefs.add(match[1]);
+    }
+    for (const match of footerSource.matchAll(/buildCategoryPath\(['"]([^'"]+)['"]\)/g)) {
+      footerHrefs.add(`/kategori/${match[1]}`);
+    }
+
+    const chromeHrefs = new Set(
+      [...SITE_NAV_LINKS, ...SITE_FOOTER_LINKS].map(link => link.href)
+    );
+    // Utility pages that stay in the human footer but are noindex.
+    const excludedHrefs = new Set(['/film-database', '/panduan']);
+    const missingFromFooter = [...chromeHrefs].filter(
+      href => !footerHrefs.has(href)
+    );
+    const unclassifiedFooterHrefs = [...footerHrefs].filter(
+      href => !chromeHrefs.has(href) && !excludedHrefs.has(href)
+    );
+
+    check(
+      'site chrome links all still exist in Footer.tsx',
+      missingFromFooter.length === 0
+    );
+    check(
+      'Footer.tsx has no internal link missing from site chrome or the noindex exclusions',
+      unclassifiedFooterHrefs.length === 0
+    );
   }
 
   // One failed list fetch still injects the other; both failing inject nothing

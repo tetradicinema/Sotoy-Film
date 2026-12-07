@@ -29,6 +29,8 @@ import {
 import { buildCategoryBodyHtml } from './src/lib/edge/categoryBody.js';
 import { buildHomeBodyHtml } from './src/lib/edge/homeBody.js';
 import { buildPrivacyPolicyBodyHtml } from './src/lib/edge/staticPageBody.js';
+import { withSiteChrome } from './src/lib/edge/siteChrome.js';
+import { selectRelatedArticlePreviews } from './src/lib/edge/relatedArticles.js';
 import {
   buildPeopleListBodyHtml,
   buildPersonBodyHtml,
@@ -581,19 +583,19 @@ async function buildStaticRouteResponse(
   // A failed article fetch leaves the array null and still renders the
   // heading, intro, category links, and legal links.
   if (cleanPath === '/') {
-    finalHtml = injectRootContent(finalHtml, buildHomeBodyHtml({ articles }));
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildHomeBodyHtml({ articles })));
   } else if (isAboutPage) {
     // Shared editorial pages: the crawler body comes from the same module the
     // React pages render, so bots and humans see identical text.
-    finalHtml = injectRootContent(finalHtml, buildAboutPageBodyHtml());
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildAboutPageBodyHtml()));
   } else if (isEditorialGuidelines) {
-    finalHtml = injectRootContent(finalHtml, buildEditorialGuidelinesBodyHtml());
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildEditorialGuidelinesBodyHtml()));
   } else if (isPrivacyPolicy) {
-    finalHtml = injectRootContent(finalHtml, buildPrivacyPolicyBodyHtml());
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildPrivacyPolicyBodyHtml()));
   } else if (isBusinessInquiries) {
-    finalHtml = injectRootContent(finalHtml, buildBusinessInquiriesBodyHtml());
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildBusinessInquiriesBodyHtml()));
   } else if (categoryBodyHtml) {
-    finalHtml = injectRootContent(finalHtml, categoryBodyHtml);
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(categoryBodyHtml));
   }
 
   return new Response(finalHtml, {
@@ -924,7 +926,10 @@ export default async function middleware(request: Request): Promise<Response> {
         schemaJson,
       });
 
-      const authorHtml = injectRootContent(authorMetaHtml, buildAuthorBodyHtml(profile, articles));
+      const authorHtml = injectRootContent(
+        authorMetaHtml,
+        withSiteChrome(buildAuthorBodyHtml(profile, articles))
+      );
       return new Response(authorHtml, {
         status: 200,
         headers: {
@@ -1248,8 +1253,22 @@ export default async function middleware(request: Request): Promise<Response> {
       robots: filmRobots,
     });
 
-    const bodyHtml =
-      collection === 'films' ? buildFilmBodyHtml(data) : buildArticleBodyHtml(data);
+    let bodyHtml: string;
+    if (collection === 'films') {
+      bodyHtml = buildFilmBodyHtml(data);
+    } else {
+      // "Baca juga" reuses the shared cached category scan (the same data the
+      // category hubs render); no bespoke related-articles query is issued.
+      // A failed/missing scan omits the section instead of failing the page.
+      let alsoRead: ReturnType<typeof selectRelatedArticlePreviews> = [];
+      try {
+        const categoryData = await fetchCategoryArticleData();
+        alsoRead = selectRelatedArticlePreviews(data, categoryData);
+      } catch {
+        alsoRead = [];
+      }
+      bodyHtml = withSiteChrome(buildArticleBodyHtml(data, alsoRead));
+    }
     const withRootContent = injectRootContent(metaHtml, bodyHtml);
     // Keep the crawler-visible block above, and also embed the same entity as
     // JSON so JS-rendering crawlers can mount the real detail page even when
