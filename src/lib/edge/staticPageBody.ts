@@ -1,5 +1,6 @@
 import { escapeHtml } from './metaInjection.js';
 import { PRIVACY_POLICY_CONTENT, type RichText, type TextRun } from '../../content/privacyPage.js';
+import { TERMS_PAGE_CONTENT } from '../../content/termsPage.js';
 
 /**
  * Edge-safe body builder for static page copy. Only h1/h2/p/ul/li/a plus the
@@ -76,3 +77,30 @@ export function buildPrivacyPolicyBodyHtml(): string {
 
   return `<article>${parts.join('')}</article>`;
 }
+
+/** Crawler body for /syarat-ketentuan, mirroring TermsPage.tsx. */
+export function buildTermsBodyHtml(): string {
+  const page = TERMS_PAGE_CONTENT;
+  const parts: string[] = [
+    `<h1>${escapeHtml(page.title)}</h1>`,
+    `<p>${escapeHtml(page.badge)}</p>`,
+    `<p>${escapeHtml(page.lastUpdated)}</p>`,
+    `<p>${escapeHtml(page.audience)}</p>`,
+    `<p><strong>${escapeHtml(page.summary.heading)}</strong></p>`,
+    ...renderParagraphs(page.summary.paragraphs),
+  ];
+
+  for (const section of page.sections) {
+    parts.push(`<h2>${escapeHtml(section.heading)}</h2>`);
+    parts.push(...renderParagraphs(section.paragraphs));
+
+    if (section.bullets && section.bullets.length > 0) {
+      parts.push(
+        `<ul>${section.bullets.map(bullet => `<li>${renderRuns(bullet)}</li>`).join('')}</ul>`
+      );
+    }
+  }
+
+  return `<article>${parts.join('')}</article>`;
+}
+

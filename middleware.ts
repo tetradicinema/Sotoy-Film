@@ -28,8 +28,12 @@ import {
 } from './src/utils/categoryIndexing.js';
 import { buildCategoryBodyHtml } from './src/lib/edge/categoryBody.js';
 import { buildHomeBodyHtml } from './src/lib/edge/homeBody.js';
-import { buildPrivacyPolicyBodyHtml } from './src/lib/edge/staticPageBody.js';
+import { buildPrivacyPolicyBodyHtml, buildTermsBodyHtml } from './src/lib/edge/staticPageBody.js';
 import { withSiteChrome } from './src/lib/edge/siteChrome.js';
+import {
+  buildCommunityBodyHtml,
+  buildRecommendationsBodyHtml,
+} from './src/lib/edge/featureBody.js';
 import { selectRelatedArticlePreviews } from './src/lib/edge/relatedArticles.js';
 import {
   buildPeopleListBodyHtml,
@@ -474,6 +478,9 @@ async function buildStaticRouteResponse(
     cleanPath === '/kebijakan-privasi' || cleanPath === '/privacy-policy';
   const isBusinessInquiries =
     cleanPath === '/kontak-bisnis' || cleanPath === '/business-inquiries';
+  const isTermsPage = cleanPath === '/syarat-ketentuan';
+  const isCommunityPage = cleanPath === '/komunitas';
+  const isRecommendationsPage = cleanPath === '/rekomendasi-film';
 
   let html = await fetchBaseHtml(request);
   if (!html) {
@@ -594,6 +601,15 @@ async function buildStaticRouteResponse(
     finalHtml = injectRootContent(finalHtml, withSiteChrome(buildPrivacyPolicyBodyHtml()));
   } else if (isBusinessInquiries) {
     finalHtml = injectRootContent(finalHtml, withSiteChrome(buildBusinessInquiriesBodyHtml()));
+  } else if (isTermsPage) {
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildTermsBodyHtml()));
+  } else if (isCommunityPage) {
+    finalHtml = injectRootContent(
+      finalHtml,
+      withSiteChrome(buildCommunityBodyHtml({ articles }))
+    );
+  } else if (isRecommendationsPage) {
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildRecommendationsBodyHtml()));
   } else if (categoryBodyHtml) {
     finalHtml = injectRootContent(finalHtml, withSiteChrome(categoryBodyHtml));
   }

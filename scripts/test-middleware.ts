@@ -3316,11 +3316,147 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     const termsResponse = await middleware(botRequest('/syarat-ketentuan'));
     const termsHtml = await termsResponse.text();
     check(
-      'other static pages keep their metadata-only crawler response',
+      'bot /syarat-ketentuan keeps its metadata title',
       termsResponse.status === 200 &&
-        termsHtml.includes('<title>Syarat &amp; Ketentuan Layanan - Sotoy Film</title>') &&
-        !getRootContent(termsHtml).includes('<article>')
+        termsHtml.includes('<title>Syarat &amp; Ketentuan Layanan - Sotoy Film</title>')
     );
+  }
+
+  // Static bot bodies for Terms, Community, and Watch Next
+  {
+    const pages = [
+      {
+        path: '/syarat-ketentuan',
+        h1: 'Syarat & Ketentuan (Terms & Conditions)',
+      },
+      {
+        path: '/komunitas',
+        h1: 'Komunitas Film & Diskusi Buzz Sinema',
+      },
+      {
+        path: '/rekomendasi-film',
+        h1: 'Watch Next',
+      },
+    ];
+
+    const pageHtml: Record<string, string> = {};
+
+    for (const page of pages) {
+      const response = await middleware(botRequest(page.path));
+      const html = await response.text();
+      pageHtml[page.path] = html;
+      const root = getRootContent(html);
+      const robotsMeta = getMetaContent(html, 'robots');
+
+      check(
+        `${page.path} bot body has exactly one h1`,
+        countMatches(root, /<h1\b/gi) === 1 &&
+          root.includes(`<h1>${escapeHtml(page.h1)}</h1>`)
+      );
+      check(
+        `${page.path} bot body has the site nav and footer chrome`,
+        root.includes('aria-label="Navigasi situs"') &&
+          root.includes('aria-label="Footer situs"')
+      );
+      check(
+        `${page.path} chrome links every nav and footer target`,
+        [...SITE_NAV_LINKS, ...SITE_FOOTER_LINKS].every(link =>
+          root.includes(`href="${link.href}"`)
+        )
+      );
+      check(
+        `${page.path} has exactly one self canonical`,
+        countMatches(html, /rel=["']canonical["']/gi) === 1 &&
+          getCanonicalHref(html) === `https://www.sotoyfilm.my.id${page.path}`
+      );
+      check(
+        `${page.path} is not noindex in the meta tag or X-Robots-Tag`,
+        !robotsMeta.includes('noindex') &&
+          response.headers.get('x-robots-tag') === 'all'
+      );
+    }
+
+    const termsRoot = getRootContent(pageHtml['/syarat-ketentuan']);
+    check(
+      'terms body carries the component summary and all five section headings',
+      termsRoot.includes('Kode Etik Komunitas Warga Sotoy') &&
+        [
+          '1. Hak Cipta & Kepemilikan Materi',
+          '2. Aturan Spoiler & Tata Krama Ulasan',
+          '3. Integritas Sistem Skor Sotoy & Anti-Review Bombing',
+          '4. Kewenangan Moderasi & Penegakan Sanksi',
+          '5. Hukum yang Berlaku',
+        ].every(heading => termsRoot.includes(`<h2>${escapeHtml(heading)}</h2>`))
+    );
+    check(
+      'terms body keeps the component effective date and governing-law sentence',
+      termsRoot.includes('Terakhir Diperbarui: September 2026') &&
+        termsRoot.includes('Undang-Undang Informasi dan Transaksi Elektronik (UU ITE)')
+    );
+
+    const communityRoot = getRootContent(pageHtml['/komunitas']);
+    check(
+      'community body describes Buzz, the leaderboard, and discussion etiquette',
+      communityRoot.includes('Sotoy Buzz adalah ruang diskusi terbuka') &&
+        communityRoot.includes('Sotoy Leaderboard') &&
+        communityRoot.includes('#spoiler')
+    );
+    check(
+      'community body links the newest published article already in the list payload',
+      communityRoot.includes('href="/artikel/published-article"')
+    );
+
+    const recommendationsRoot = getRootContent(pageHtml['/rekomendasi-film']);
+    check(
+      'Watch Next body keeps the component header, rows, and Surprise me copy',
+      recommendationsRoot.includes('Pick a mood, pick a platform, press play.') &&
+        recommendationsRoot.includes('Press Play Tonight') &&
+        recommendationsRoot.includes('Surprise me')
+    );
+    check(
+      'Watch Next body links the public category hubs',
+      ['movies', 'series', 'animation', 'cinema-gear', 'film-studies'].every(
+        slug => recommendationsRoot.includes(`href="/kategori/${slug}"`)
+      )
+    );
+  }
+
+  // The four pre-existing legal/static bodies are unchanged
+  {
+    const unchangedPages = [
+      {
+        path: '/tentang-kami',
+        h1: 'Media film dan pop-culture dari Indonesia',
+        phrase: 'Sotoy Film membahas film, serial, animasi, anime',
+      },
+      {
+        path: '/pedoman-redaksi',
+        h1: 'Pedoman Redaksi',
+        phrase: 'Kami mengutamakan sumber primer',
+      },
+      {
+        path: '/kebijakan-privasi',
+        h1: 'Kebijakan Privasi (Privacy Policy)',
+        phrase: 'Sotoy Film menghargai privasi setiap pengguna',
+      },
+      {
+        path: '/kontak-bisnis',
+        h1: 'Kerja sama dengan Sotoy Film',
+        phrase: 'Sotoy Film menerima kerja sama dengan rumah produksi',
+      },
+    ];
+
+    for (const page of unchangedPages) {
+      const root = getRootContent(
+        await (await middleware(botRequest(page.path))).text()
+      );
+      check(
+        `${page.path} keeps its existing h1 and body copy`,
+        countMatches(root, /<h1\b/gi) === 1 &&
+          root.includes(`<h1>${escapeHtml(page.h1)}</h1>`) &&
+          root.includes(page.phrase)
+      );
+    }
   }
 
   // Every known category has a distinct description and canonical URL
