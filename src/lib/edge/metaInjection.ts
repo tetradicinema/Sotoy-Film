@@ -31,6 +31,9 @@ export interface MetaTagsPayload {
   url: string;
   type: string;
   imageAlt?: string;
+  /** Only pass these when the image's real pixel size is known. */
+  imageWidth?: string;
+  imageHeight?: string;
   locale?: string;
   keywords?: string | string[];
   publishedTime?: string;
@@ -82,6 +85,8 @@ export function injectMetaTags(html: string, meta: MetaTagsPayload): string {
   const safeImage = escapeHtml(meta.image);
   const safeUrl = escapeHtml(meta.url);
   const safeImageAlt = escapeHtml(meta.imageAlt || meta.title);
+  const safeImageWidth = meta.imageWidth ? escapeHtml(meta.imageWidth) : '';
+  const safeImageHeight = meta.imageHeight ? escapeHtml(meta.imageHeight) : '';
   const safeLocale = escapeHtml(meta.locale || 'id_ID');
   const safeCard = escapeHtml(meta.twitterCard || 'summary_large_image');
   const safeSite = escapeHtml(meta.twitterSite || TWITTER_CREATOR);
@@ -195,6 +200,12 @@ export function injectMetaTags(html: string, meta: MetaTagsPayload): string {
     <meta property="og:image" content="${safeImage}"${HELMET_OWNED} />
     <meta property="og:image:secure_url" content="${safeImage}"${HELMET_OWNED} />
     <meta property="og:image:alt" content="${safeImageAlt}"${HELMET_OWNED} />
+    ${
+      safeImageWidth && safeImageHeight
+        ? `<meta property="og:image:width" content="${safeImageWidth}"${HELMET_OWNED} />
+    <meta property="og:image:height" content="${safeImageHeight}"${HELMET_OWNED} />`
+        : ''
+    }
     <meta property="og:locale" content="${safeLocale}"${HELMET_OWNED} />
     <meta property="og:url" content="${safeUrl}"${HELMET_OWNED} />
     <meta property="og:site_name" content="Sotoy Film"${HELMET_OWNED} />

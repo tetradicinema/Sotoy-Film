@@ -10,6 +10,8 @@ import {
   resolveAbsoluteUrl,
   getImageMimeType,
   parseDurationInSeconds,
+  resolveOgImageDimensions,
+  DEFAULT_IMAGE,
   DEFAULT_BASE_URL,
   DEFAULT_TWITTER_SITE,
   TWITTER_CREATOR,
@@ -72,8 +74,8 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
   keywords,
   image,
   imageAlt,
-  imageWidth = '1200',
-  imageHeight = '630',
+  imageWidth,
+  imageHeight,
   url,
   type,
   canonicalUrl,
@@ -181,6 +183,30 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
   const secondaryImageUrl = metadata.secondaryImage;
   const primaryImageMime = metadata.imageMimeType || getImageMimeType(primaryImageUrl);
   const finalImageAlt = imageAlt || metadata.imageAlt || finalTitle;
+
+  // Dimensions are emitted only when the source image's size is genuinely
+  // known. An explicit `image` override invalidates entity-derived dimensions.
+  const naturalImageUrl = resolveAbsoluteUrl(
+    film
+      ? film.backdrop || film.poster || DEFAULT_IMAGE
+      : article
+        ? article.ogImage || article.coverImage || DEFAULT_IMAGE
+        : DEFAULT_IMAGE,
+    metadata.url
+  );
+  const overrideImageUrl = image ? resolveAbsoluteUrl(image, metadata.url) : '';
+  const imageSourceChanged = Boolean(overrideImageUrl) && overrideImageUrl !== naturalImageUrl;
+  const explicitImageDimensions =
+    imageWidth != null && imageHeight != null
+      ? { width: String(imageWidth), height: String(imageHeight) }
+      : null;
+  const imageDimensions =
+    explicitImageDimensions ??
+    (imageSourceChanged
+      ? resolveOgImageDimensions(overrideImageUrl)
+      : metadata.imageWidth && metadata.imageHeight
+        ? { width: metadata.imageWidth, height: metadata.imageHeight }
+        : resolveOgImageDimensions(primaryImageUrl));
 
   const finalAuthor = author?.name || metadata.authorName || 'Redaksi Sotoy Film';
   const effectiveTwitterCreator =
@@ -338,8 +364,12 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
       {primaryImageUrl ? <meta property="og:image" content={primaryImageUrl} /> : null}
       {primaryImageUrl ? <meta property="og:image:secure_url" content={primaryImageUrl} /> : null}
       {primaryImageUrl ? <meta property="og:image:type" content={primaryImageMime} /> : null}
-      {primaryImageUrl ? <meta property="og:image:width" content={String(imageWidth)} /> : null}
-      {primaryImageUrl ? <meta property="og:image:height" content={String(imageHeight)} /> : null}
+      {primaryImageUrl && imageDimensions ? (
+        <>
+          <meta property="og:image:width" content={imageDimensions.width} />
+          <meta property="og:image:height" content={imageDimensions.height} />
+        </>
+      ) : null}
       {primaryImageUrl ? <meta property="og:image:alt" content={finalImageAlt} /> : null}
 
       {/* Secondary Film Poster (if distinct from backdrop) */}

@@ -63,8 +63,9 @@ export interface CompletePageMetadata {
   primaryImage: string;
   secondaryImage?: string | null;
   imageAlt: string;
-  imageWidth: string;
-  imageHeight: string;
+  /** Only set when the image dimensions are genuinely known. */
+  imageWidth?: string;
+  imageHeight?: string;
   imageMimeType: string;
   noindex?: boolean;
   openGraph: OpenGraphTags;
@@ -124,6 +125,65 @@ export function resolveAbsoluteUrl(urlStr?: string, baseUrl: string = DEFAULT_BA
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   return `${cleanBase}${cleanPath}`;
+}
+
+export interface OgImageDimensions {
+  width: string;
+  height: string;
+}
+
+/** Real pixel size of public/og-default.png (verified from the PNG header). */
+export const DEFAULT_IMAGE_WIDTH = 1200;
+export const DEFAULT_IMAGE_HEIGHT = 630;
+
+function normalizeImageUrl(url?: string | null): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    return new URL(trimmed, DEFAULT_BASE_URL).href;
+  } catch {
+    return '';
+  }
+}
+
+function toPositiveDimension(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : null;
+}
+
+/**
+ * Returns og:image width/height only when they are truly known:
+ *
+ * - the shared `/og-default.png` fallback (absolute or relative) is 1200x630;
+ * - a caller that already has the real dimensions (an article cover whose
+ *   `coverImageWidth`/`coverImageHeight` were stored at upload) may pass them
+ *   through `known`.
+ *
+ * TMDB posters/backdrops, uploaded film/person/buzz/avatar images and any
+ * other URL return null: guessing there produces cropped share cards.
+ */
+export function resolveOgImageDimensions(
+  imageUrl?: string | null,
+  known?: { width?: unknown; height?: unknown } | null
+): OgImageDimensions | null {
+  const normalized = normalizeImageUrl(imageUrl);
+  if (!normalized) return null;
+
+  const defaultImageUrl = normalizeImageUrl(DEFAULT_IMAGE);
+  if (normalized === defaultImageUrl) {
+    return {
+      width: String(DEFAULT_IMAGE_WIDTH),
+      height: String(DEFAULT_IMAGE_HEIGHT),
+    };
+  }
+
+  const width = toPositiveDimension(known?.width);
+  const height = toPositiveDimension(known?.height);
+  if (width === null || height === null) return null;
+
+  return { width: String(width), height: String(height) };
 }
 
 /**
@@ -231,6 +291,9 @@ export function buildFilmMetadata(
 
   const imageAlt = `${titleText}${yearText} - Poster & Ulasan Sinema di ${SITE_NAME}`;
   const imageMime = getImageMimeType(primaryImage);
+  // Backdrops/posters are typically TMDB or uploaded files with unknown pixel
+  // sizes, so dimensions usually stay unset on purpose.
+  const imageDimensions = resolveOgImageDimensions(primaryImage);
 
   const durationSeconds = parseDurationInSeconds(film.duration);
   const castList = film.castDetails?.map(c => c.name) || film.cast || [];
@@ -259,8 +322,12 @@ export function buildFilmMetadata(
     'og:image:secure_url': primaryImage,
     'og:image:type': imageMime,
     'og:image:alt': imageAlt,
-    'og:image:width': '1200',
-    'og:image:height': '630',
+    ...(imageDimensions
+      ? {
+          'og:image:width': imageDimensions.width,
+          'og:image:height': imageDimensions.height,
+        }
+      : {}),
     ...(film.director ? { 'video:director': film.director } : {}),
     ...(film.year ? { 'video:release_date': `${film.year}-01-01` } : {}),
     ...(durationSeconds ? { 'video:duration': String(durationSeconds) } : {}),
@@ -289,8 +356,9 @@ export function buildFilmMetadata(
     primaryImage,
     secondaryImage,
     imageAlt,
-    imageWidth: '1200',
-    imageHeight: '630',
+    ...(imageDimensions
+      ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+      : {}),
     imageMimeType: imageMime,
     openGraph,
     twitter,
@@ -335,6 +403,17 @@ export function buildArticleMetadata(
   const primaryImage = resolveAbsoluteUrl(rawImage, finalUrl);
   const imageAlt = `${article.title || 'Artikel'} - ${SITE_NAME} Pop Culture Media`;
   const imageMime = getImageMimeType(primaryImage);
+  // Stored cover dimensions are trusted only when the selected share image is
+  // that same cover. An ogImage override has unknown dimensions.
+  const ogImage = typeof article.ogImage === 'string' ? article.ogImage.trim() : '';
+  const coverImage = typeof article.coverImage === 'string' ? article.coverImage.trim() : '';
+  const selectedImageIsCover = !ogImage || ogImage === coverImage;
+  const imageDimensions = resolveOgImageDimensions(
+    primaryImage,
+    selectedImageIsCover
+      ? { width: article.coverImageWidth, height: article.coverImageHeight }
+      : null
+  );
 
   const authorName = options.author?.name || article.author?.name || 'Redaksi Sotoy Film';
   const authorAvatar = options.author?.avatar || article.author?.avatar;
@@ -369,8 +448,12 @@ export function buildArticleMetadata(
     'og:image:secure_url': primaryImage,
     'og:image:type': imageMime,
     'og:image:alt': imageAlt,
-    'og:image:width': '1200',
-    'og:image:height': '630',
+    ...(imageDimensions
+      ? {
+          'og:image:width': imageDimensions.width,
+          'og:image:height': imageDimensions.height,
+        }
+      : {}),
     ...(publishedTime ? { 'article:published_time': publishedTime } : {}),
     ...(modifiedTime ? { 'article:modified_time': modifiedTime } : {}),
     'article:author': authorName,
@@ -399,8 +482,9 @@ export function buildArticleMetadata(
     type: 'article',
     primaryImage,
     imageAlt,
-    imageWidth: '1200',
-    imageHeight: '630',
+    ...(imageDimensions
+      ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+      : {}),
     imageMimeType: imageMime,
     publishedTime,
     modifiedTime,
@@ -448,6 +532,7 @@ export function buildCategoryMetadata(
 
   const primaryImage = resolveAbsoluteUrl(DEFAULT_IMAGE, finalUrl);
   const imageMime = getImageMimeType(primaryImage);
+  const imageDimensions = resolveOgImageDimensions(primaryImage);
 
   const keywords = content
     ? [content.displayName, content.hubSlug, 'kategori film', 'ulasan sinema', 'sotoy film']
@@ -464,8 +549,12 @@ export function buildCategoryMetadata(
     'og:image:secure_url': primaryImage,
     'og:image:type': imageMime,
     'og:image:alt': finalTitle,
-    'og:image:width': '1200',
-    'og:image:height': '630',
+    ...(imageDimensions
+      ? {
+          'og:image:width': imageDimensions.width,
+          'og:image:height': imageDimensions.height,
+        }
+      : {}),
   };
 
   const twitter: TwitterTags = {
@@ -488,8 +577,9 @@ export function buildCategoryMetadata(
     type: 'website',
     primaryImage,
     imageAlt: finalTitle,
-    imageWidth: '1200',
-    imageHeight: '630',
+    ...(imageDimensions
+      ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+      : {}),
     imageMimeType: imageMime,
     noindex: content ? undefined : true,
     openGraph,
@@ -518,6 +608,8 @@ export function buildBuzzMetadata(
   const rawImage = buzz.image || (buzz as any).imageUrl || DEFAULT_IMAGE;
   const primaryImage = resolveAbsoluteUrl(rawImage, finalUrl);
   const imageMime = getImageMimeType(primaryImage);
+  // Buzz attachments are user uploads with unknown dimensions.
+  const imageDimensions = resolveOgImageDimensions(primaryImage);
 
   const keywords = ['diskusi film', 'buzz sinema', 'komunitas film', 'sotoy film', authorName];
 
@@ -532,8 +624,12 @@ export function buildBuzzMetadata(
     'og:image:secure_url': primaryImage,
     'og:image:type': imageMime,
     'og:image:alt': finalTitle,
-    'og:image:width': '1200',
-    'og:image:height': '630',
+    ...(imageDimensions
+      ? {
+          'og:image:width': imageDimensions.width,
+          'og:image:height': imageDimensions.height,
+        }
+      : {}),
     'article:author': authorName,
     ...((buzz as any).createdAt ? { 'article:published_time': (buzz as any).createdAt } : {}),
   };
@@ -558,8 +654,9 @@ export function buildBuzzMetadata(
     type: 'article',
     primaryImage,
     imageAlt: finalTitle,
-    imageWidth: '1200',
-    imageHeight: '630',
+    ...(imageDimensions
+      ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+      : {}),
     imageMimeType: imageMime,
     authorName,
     publishedTime: (buzz as any).createdAt,
@@ -589,6 +686,8 @@ export function buildUserMetadata(
   const rawImage = user.avatar || (user as any).photoURL || DEFAULT_IMAGE;
   const primaryImage = resolveAbsoluteUrl(rawImage, finalUrl);
   const imageMime = getImageMimeType(primaryImage);
+  // Avatars are uploaded at unknown sizes; only the default fallback is known.
+  const imageDimensions = resolveOgImageDimensions(primaryImage);
 
   const keywords = ['profil user', 'watchlist film', 'review pengguna', 'sotoy film', userName];
 
@@ -603,8 +702,12 @@ export function buildUserMetadata(
     'og:image:secure_url': primaryImage,
     'og:image:type': imageMime,
     'og:image:alt': `Profil ${userName} di ${SITE_NAME}`,
-    'og:image:width': '600',
-    'og:image:height': '600',
+    ...(imageDimensions
+      ? {
+          'og:image:width': imageDimensions.width,
+          'og:image:height': imageDimensions.height,
+        }
+      : {}),
   };
 
   const twitter: TwitterTags = {
@@ -627,8 +730,9 @@ export function buildUserMetadata(
     type: 'profile',
     primaryImage,
     imageAlt: `Profil ${userName} di ${SITE_NAME}`,
-    imageWidth: '600',
-    imageHeight: '600',
+    ...(imageDimensions
+      ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+      : {}),
     imageMimeType: imageMime,
     authorName: userName,
     openGraph,
@@ -944,6 +1048,7 @@ export function buildRouteMetadata(
     const finalTitle = formatBrandedTitle(rawTitle);
     const primaryImage = resolveAbsoluteUrl(DEFAULT_IMAGE, finalUrl);
     const imageMime = getImageMimeType(primaryImage);
+    const imageDimensions = resolveOgImageDimensions(primaryImage);
     // Alias routes point their canonical at the primary route.
     const resolvedCanonical = config.canonicalPath
       ? `${DEFAULT_BASE_URL}${config.canonicalPath}`
@@ -960,8 +1065,12 @@ export function buildRouteMetadata(
       'og:image:secure_url': primaryImage,
       'og:image:type': imageMime,
       'og:image:alt': finalTitle,
-      'og:image:width': '1200',
-      'og:image:height': '630',
+      ...(imageDimensions
+        ? {
+            'og:image:width': imageDimensions.width,
+            'og:image:height': imageDimensions.height,
+          }
+        : {}),
     };
 
     const twitter: TwitterTags = {
@@ -984,8 +1093,9 @@ export function buildRouteMetadata(
       type: config.type || 'website',
       primaryImage,
       imageAlt: finalTitle,
-      imageWidth: '1200',
-      imageHeight: '630',
+      ...(imageDimensions
+        ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+        : {}),
       imageMimeType: imageMime,
       noindex: config.noindex,
       openGraph,
@@ -1072,6 +1182,7 @@ export function buildRouteMetadata(
   const finalTitle = DEFAULT_TITLE;
   const primaryImage = resolveAbsoluteUrl(DEFAULT_IMAGE, finalUrl);
   const imageMime = getImageMimeType(primaryImage);
+  const imageDimensions = resolveOgImageDimensions(primaryImage);
 
   const openGraph: OpenGraphTags = {
     'og:site_name': SITE_NAME,
@@ -1084,8 +1195,12 @@ export function buildRouteMetadata(
     'og:image:secure_url': primaryImage,
     'og:image:type': imageMime,
     'og:image:alt': finalTitle,
-    'og:image:width': '1200',
-    'og:image:height': '630',
+    ...(imageDimensions
+      ? {
+          'og:image:width': imageDimensions.width,
+          'og:image:height': imageDimensions.height,
+        }
+      : {}),
   };
 
   const twitter: TwitterTags = {
@@ -1108,8 +1223,9 @@ export function buildRouteMetadata(
     type: 'website',
     primaryImage,
     imageAlt: finalTitle,
-    imageWidth: '1200',
-    imageHeight: '630',
+    ...(imageDimensions
+      ? { imageWidth: imageDimensions.width, imageHeight: imageDimensions.height }
+      : {}),
     imageMimeType: imageMime,
     openGraph,
     twitter,

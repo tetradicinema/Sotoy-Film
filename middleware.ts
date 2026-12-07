@@ -52,7 +52,7 @@ import {
   fetchFranchiseForSeo,
   parseFranchiseRouteId,
 } from './src/lib/edge/franchiseMeta.js';
-import { buildRouteMetadata, buildUserMetadata, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
+import { buildRouteMetadata, buildUserMetadata, resolveOgImageDimensions, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
 import { hasFilmEditorialValue } from './src/utils/filmIndexing.js';
 import type { User } from './src/types/index.js';
 import { resolveAggregateRating } from './src/utils/aggregateRating.js';
@@ -561,6 +561,8 @@ async function buildStaticRouteResponse(
     url: metadata.canonicalUrl || metadata.url,
     type: metadata.type || 'website',
     imageAlt: metadata.imageAlt,
+    imageWidth: metadata.imageWidth,
+    imageHeight: metadata.imageHeight,
     locale: 'id_ID',
     keywords: metadata.keywords,
     robots,
@@ -650,11 +652,15 @@ async function buildCategoryNotFoundResponse(
   if (!html) html = FALLBACK_HTML_TEMPLATE;
 
   const canonicalUrl = `${AUTHOR_PROFILE_BASE_URL}${cleanPath}`;
+  const defaultImage = `${AUTHOR_PROFILE_BASE_URL}/og-default.png`;
+  const imageDimensions = resolveOgImageDimensions(defaultImage);
   const metaHtml = injectMetaTags(html, {
     title: 'Kategori tidak ditemukan - Sotoy Film',
     description:
       'Kategori atau sub-kategori yang Anda cari tidak tersedia di Sotoy Film.',
-    image: `${AUTHOR_PROFILE_BASE_URL}/og-default.png`,
+    image: defaultImage,
+    imageWidth: imageDimensions?.width,
+    imageHeight: imageDimensions?.height,
     url: canonicalUrl,
     type: 'website',
     locale: 'id_ID',
@@ -686,13 +692,17 @@ async function buildNonIndexableAuthorResponse(
   let baseHtml = await fetchBaseHtml(request);
   if (!baseHtml) baseHtml = FALLBACK_HTML_TEMPLATE;
 
+  const defaultImage = `${AUTHOR_PROFILE_BASE_URL}/og-default.png`;
+  const imageDimensions = resolveOgImageDimensions(defaultImage);
   let html = injectMetaTags(baseHtml, {
     title: status === 404 ? 'Penulis tidak ditemukan — Sotoy Film' : 'Penulis di Sotoy Film',
     description:
       status === 404
         ? 'Profil penulis ini tidak ditemukan di Sotoy Film.'
         : 'Profil penulis ini belum memiliki artikel terbit di Sotoy Film.',
-    image: `${AUTHOR_PROFILE_BASE_URL}/og-default.png`,
+    image: defaultImage,
+    imageWidth: imageDimensions?.width,
+    imageHeight: imageDimensions?.height,
     url: canonicalUrl,
     type: 'website',
     locale: 'id_ID',
@@ -838,6 +848,7 @@ export default async function middleware(request: Request): Promise<Response> {
         200
       );
       const collectionImage = preview.image || 'https://www.sotoyfilm.my.id/og-default.png';
+      const collectionImageDimensions = resolveOgImageDimensions(collectionImage);
 
       // Fetch the base index.html from origin (5-minute shell cache).
       // Failures fall back to the local template, exactly like the
@@ -854,6 +865,8 @@ export default async function middleware(request: Request): Promise<Response> {
         url: collectionCanonicalUrl,
         type: 'website',
         imageAlt: preview.name || collectionTitle,
+        imageWidth: collectionImageDimensions?.width,
+        imageHeight: collectionImageDimensions?.height,
         locale: 'id_ID',
         twitterCard: 'summary_large_image',
         robots: 'noindex, follow',
@@ -950,6 +963,8 @@ export default async function middleware(request: Request): Promise<Response> {
         url: metadata.canonicalUrl || canonicalUrl,
         type: metadata.type || 'profile',
         imageAlt: metadata.imageAlt,
+        imageWidth: metadata.imageWidth,
+        imageHeight: metadata.imageHeight,
         locale: 'id_ID',
         keywords: metadata.keywords,
         schemaJson,
@@ -985,6 +1000,7 @@ export default async function middleware(request: Request): Promise<Response> {
       }
 
       const personMeta = buildPersonMeta(person);
+      const personImageDimensions = resolveOgImageDimensions(personMeta.image);
 
       let personBaseHtml = await fetchBaseHtml(request);
       if (!personBaseHtml) {
@@ -998,6 +1014,8 @@ export default async function middleware(request: Request): Promise<Response> {
         url: personMeta.canonicalUrl,
         type: personMeta.ogType,
         imageAlt: person.name,
+        imageWidth: personImageDimensions?.width,
+        imageHeight: personImageDimensions?.height,
         locale: 'id_ID',
         robots: 'noindex, follow',
         schemaJson: personMeta.schema,
@@ -1033,6 +1051,7 @@ export default async function middleware(request: Request): Promise<Response> {
       }
 
       const franchiseMeta = buildFranchiseMeta(franchise);
+      const franchiseImageDimensions = resolveOgImageDimensions(franchiseMeta.image);
 
       let franchiseBaseHtml = await fetchBaseHtml(request);
       if (!franchiseBaseHtml) {
@@ -1046,6 +1065,8 @@ export default async function middleware(request: Request): Promise<Response> {
         url: franchiseMeta.canonicalUrl,
         type: franchiseMeta.ogType,
         imageAlt: franchise.name,
+        imageWidth: franchiseImageDimensions?.width,
+        imageHeight: franchiseImageDimensions?.height,
         locale: 'id_ID',
         robots: 'noindex, follow',
         schemaJson: franchiseMeta.schema,
@@ -1199,6 +1220,22 @@ export default async function middleware(request: Request): Promise<Response> {
       image = 'https://www.sotoyfilm.my.id/og-default.png';
     }
 
+    // Dimensions are known only for the default fallback, or for an article
+    // whose selected share image is the cover and whose stored dimensions are
+    // real. Film posters/backdrops and ogImage overrides stay unset.
+    const articleOgImage =
+      collection === 'articles' && typeof data.ogImage === 'string' ? data.ogImage.trim() : '';
+    const articleCoverImage =
+      collection === 'articles' && typeof data.coverImage === 'string' ? data.coverImage.trim() : '';
+    const selectedImageIsCover =
+      collection === 'articles' && (!articleOgImage || articleOgImage === articleCoverImage);
+    const imageDimensions = resolveOgImageDimensions(
+      image,
+      selectedImageIsCover
+        ? { width: data.coverImageWidth, height: data.coverImageHeight }
+        : null
+    );
+
     // Truncate description to about 200 characters at word boundary
     const description = truncateDescription(rawDescription, 200);
 
@@ -1267,6 +1304,8 @@ export default async function middleware(request: Request): Promise<Response> {
       url: canonicalUrl,
       type,
       imageAlt: data.title || title,
+      imageWidth: imageDimensions?.width,
+      imageHeight: imageDimensions?.height,
       locale: 'id_ID',
       publishedTime,
       modifiedTime,

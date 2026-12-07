@@ -30,7 +30,7 @@ export interface CommunityBodyInput {
 }
 
 export const COMMUNITY_BODY_H1 = 'Komunitas Film & Diskusi Buzz Sinema';
-export const RECOMMENDATIONS_BODY_H1 = 'Watch Next';
+export const RECOMMENDATIONS_BODY_H1 = 'Rekomendasi Film Sesuai Mood & Platform Streaming';
 
 const COMMUNITY_ARTICLE_LIMIT = 5;
 
@@ -75,7 +75,7 @@ function buildHubLinks(): string {
 export function buildCommunityBodyHtml(input: CommunityBodyInput = {}): string {
   const parts: string[] = [
     `<h1>${escapeHtml(COMMUNITY_BODY_H1)}</h1>`,
-    '<p>Sotoy Buzz adalah ruang diskusi terbuka untuk warga Sotoy Film, dengan feed Untukmu dan Mengikuti berisi postingan Buzz, reaksi, dan balasan seputar film, series, dan pop culture.</p>',
+    '<p>Sotoy Buzz adalah ruang diskusi terbuka untuk warga Sotoy Film, dengan feed Untukmu, plus Mengikuti setelah masuk, berisi postingan Buzz, reaksi, dan balasan seputar film, series, dan pop culture.</p>',
     '<p>Halaman ini juga menampilkan Sotoy Leaderboard, papan peringkat warga teraktif, serta panduan etika berdiskusi: tandai #spoiler saat membahas plot twist, hargai perbedaan selera, dan tag film atau artikel terkait.</p>',
   ];
 
@@ -89,5 +89,5 @@ export function buildCommunityBodyHtml(input: CommunityBodyInput = {}): string {
 export function buildRecommendationsBodyHtml(): string {
   return `<article><h1>${escapeHtml(
     RECOMMENDATIONS_BODY_H1
-  )}</h1><p>Pick a mood, pick a platform, press play.</p><p>Watch Next mengumpulkan rekomendasi film dari kurasi redaksi — Press Play Tonight, Date Night, Sorted, Hidden in Plain Sight, dan Under 100 Minutes — lengkap dengan filter mood dan platform streaming.</p><p>Tombol Surprise me memilih satu film acak dari hasil yang sedang tampil.</p>${buildHubLinks()}</article>`;
+  )}</h1><p>Pilih mood, pilih platform, tekan play — dari tontonan santai sampai film yang bikin mikir.</p><p>Watch Next mengumpulkan rekomendasi film dari kurasi redaksi — Press Play Tonight, Date Night, Sorted, Hidden in Plain Sight, dan Under 100 Minutes — lengkap dengan filter mood dan platform streaming.</p><p>Tombol Surprise me memilih satu film acak dari hasil yang sedang tampil.</p>${buildHubLinks()}</article>`;
 }

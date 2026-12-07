@@ -13,7 +13,15 @@
  */
 
 import middleware, { isBotUserAgent, config } from '../middleware.js';
-import { STATIC_ROUTE_METADATA_CONFIG, TWITTER_CREATOR, buildArticleMetadata } from '../src/utils/seoMetadata.js';
+import {
+  STATIC_ROUTE_METADATA_CONFIG,
+  TWITTER_CREATOR,
+  buildArticleMetadata,
+  buildBuzzMetadata,
+  buildFilmMetadata,
+  buildUserMetadata,
+  resolveOgImageDimensions,
+} from '../src/utils/seoMetadata.js';
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
 import { injectMetaTags, buildArticleBodyHtml, escapeHtml, injectSeoLists } from '../src/lib/edge/metaInjection.js';
 import { SEO_LIST_FILM_TRIM } from '../src/lib/edge/seoListFilms.js';
@@ -669,6 +677,9 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
         status: { stringValue: 'published' },
         slug: { stringValue: 'published-article' },
         excerpt: { stringValue: 'This is a published article excerpt.' },
+        coverImage: { stringValue: '/published-cover.jpg' },
+        coverImageWidth: { integerValue: '1600' },
+        coverImageHeight: { integerValue: '900' },
         authorId: { stringValue: 'author-1' },
         publishedAt: { stringValue: '2026-10-20T09:30:00.000Z' },
         content: { stringValue: 'Dune is a sweeping epic. <script>alert("xss")</script> The spice must flow & the sandworm rises.' },
@@ -680,6 +691,28 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
             }
           }
         }
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
+  if (urlStr.includes('/documents/articles/dimension-mismatch-article')) {
+    return new Response(JSON.stringify({
+      name: 'projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/dimension-mismatch-article',
+      fields: {
+        id: { stringValue: 'dimension-mismatch-article' },
+        title: { stringValue: 'Dimension Mismatch Article' },
+        status: { stringValue: 'published' },
+        slug: { stringValue: 'dimension-mismatch-article' },
+        excerpt: { stringValue: 'An article whose share image differs from its cover.' },
+        publishedAt: { stringValue: '2026-10-23T09:30:00.000Z' },
+        content: { stringValue: 'Body text for the dimension mismatch article.' },
+        coverImage: { stringValue: '/dimension-cover.jpg' },
+        coverImageWidth: { integerValue: '1600' },
+        coverImageHeight: { integerValue: '900' },
+        ogImage: { stringValue: '/dimension-share.jpg' }
       }
     }), {
       status: 200,
@@ -3344,7 +3377,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       },
       {
         path: '/rekomendasi-film',
-        h1: 'Watch Next',
+        h1: 'Rekomendasi Film Sesuai Mood & Platform Streaming',
       },
     ];
 
@@ -3407,6 +3440,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     check(
       'community body describes Buzz, the leaderboard, and discussion etiquette',
       communityRoot.includes('Sotoy Buzz adalah ruang diskusi terbuka') &&
+        communityRoot.includes('feed Untukmu, plus Mengikuti setelah masuk') &&
         communityRoot.includes('Sotoy Leaderboard') &&
         communityRoot.includes('#spoiler')
     );
@@ -3417,10 +3451,13 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
 
     const recommendationsRoot = getRootContent(pageHtml['/rekomendasi-film']);
     check(
-      'Watch Next body keeps the component header, rows, and Surprise me copy',
-      recommendationsRoot.includes('Pick a mood, pick a platform, press play.') &&
+      'Watch Next body keeps the Indonesian intro, rows, and Surprise me copy',
+      recommendationsRoot.includes(
+        'Pilih mood, pilih platform, tekan play — dari tontonan santai sampai film yang bikin mikir.'
+      ) &&
         recommendationsRoot.includes('Press Play Tonight') &&
-        recommendationsRoot.includes('Surprise me')
+        recommendationsRoot.includes('Surprise me') &&
+        !recommendationsRoot.includes('Pick a mood, pick a platform, press play.')
     );
     check(
       'Watch Next body links the public category hubs',
@@ -4629,6 +4666,125 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     check(
       'client article metadata twitter:creator is the site handle',
       clientMeta.twitter['twitter:creator'] === TWITTER_CREATOR
+    );
+  }
+
+  // og:image dimensions are emitted only when the real size is known
+  {
+    const defaultPages = [
+      '/',
+      '/kategori/movies',
+      '/tentang-kami',
+      '/franchise/119-the-lord-of-the-rings',
+    ];
+    for (const path of defaultPages) {
+      const html = await (await middleware(botRequest(path))).text();
+      check(
+        `${path} emits the real 1200x630 default image dimensions`,
+        getOgContent(html, 'og:image:width') === '1200' &&
+          getOgContent(html, 'og:image:height') === '630'
+      );
+    }
+
+    const articleHtml = await (await middleware(botRequest('/artikel/published-article'))).text();
+    const clientArticle = buildArticleMetadata({
+      title: 'Dimension Article',
+      slug: 'dimension-article',
+      coverImage: '/published-cover.jpg',
+      coverImageWidth: 1600,
+      coverImageHeight: 900,
+    });
+    check(
+      'article with stored cover dimensions emits those dimensions',
+      getOgContent(articleHtml, 'og:image:width') === '1600' &&
+        getOgContent(articleHtml, 'og:image:height') === '900'
+    );
+    check(
+      'bot and client agree on the article cover dimensions',
+      clientArticle.imageWidth === getOgContent(articleHtml, 'og:image:width') &&
+        clientArticle.imageHeight === getOgContent(articleHtml, 'og:image:height')
+    );
+
+    const mismatchHtml = await (
+      await middleware(botRequest('/artikel/dimension-mismatch-article'))
+    ).text();
+    const mismatchClient = buildArticleMetadata({
+      title: 'Dimension Mismatch',
+      slug: 'dimension-mismatch',
+      coverImage: '/dimension-cover.jpg',
+      coverImageWidth: 1600,
+      coverImageHeight: 900,
+      ogImage: '/dimension-share.jpg',
+    });
+    check(
+      'article with an ogImage different from its cover emits no dimensions',
+      getOgContent(mismatchHtml, 'og:image:width') === '' &&
+        getOgContent(mismatchHtml, 'og:image:height') === '' &&
+        mismatchClient.imageWidth === undefined &&
+        mismatchClient.imageHeight === undefined
+    );
+
+    const unknownPages = [
+      '/film/breaking-bad',
+      '/person/287-brad-pitt',
+      '/user/author-1',
+    ];
+    for (const path of unknownPages) {
+      const html = await (await middleware(botRequest(path))).text();
+      check(
+        `${path} omits width/height for an image with unknown dimensions`,
+        getOgContent(html, 'og:image:width') === '' &&
+          getOgContent(html, 'og:image:height') === ''
+      );
+    }
+
+    const buzzMeta = buildBuzzMetadata({ id: 'buzz-1', image: '/buzz-upload.jpg' });
+    const filmMeta = buildFilmMetadata({
+      title: 'Unknown Poster',
+      poster: 'https://image.tmdb.org/t/p/w500/unknown.jpg',
+    });
+    const userMeta = buildUserMetadata({ id: 'user-1', avatar: '/avatar.jpg' });
+    check(
+      'client film/buzz/user metadata omits dimensions for unknown uploads',
+      filmMeta.imageWidth === undefined &&
+        buzzMeta.imageWidth === undefined &&
+        userMeta.imageWidth === undefined
+    );
+
+    const defaultDims = resolveOgImageDimensions('/og-default.png');
+    check(
+      'resolveOgImageDimensions accepts a relative default image path',
+      defaultDims?.width === '1200' && defaultDims?.height === '630'
+    );
+    check(
+      'resolveOgImageDimensions rejects partial or invalid known dimensions',
+      resolveOgImageDimensions('/upload.jpg', { width: 800 }) === null &&
+        resolveOgImageDimensions('/upload.jpg', { width: 0, height: 0 }) === null
+    );
+
+    const injectedBoth = injectMetaTags('<html><head></head><body></body></html>', {
+      title: 'Dims',
+      description: 'Dims',
+      image: '/og-default.png',
+      imageWidth: '1200',
+      imageHeight: '630',
+      url: 'https://www.sotoyfilm.my.id/dims',
+      type: 'website',
+    });
+    const injectedOne = injectMetaTags('<html><head></head><body></body></html>', {
+      title: 'Dims',
+      description: 'Dims',
+      image: '/og-default.png',
+      imageWidth: '1200',
+      url: 'https://www.sotoyfilm.my.id/dims',
+      type: 'website',
+    });
+    check(
+      'injectMetaTags emits width/height only when both are present',
+      getOgContent(injectedBoth, 'og:image:width') === '1200' &&
+        getOgContent(injectedBoth, 'og:image:height') === '630' &&
+        getOgContent(injectedOne, 'og:image:width') === '' &&
+        getOgContent(injectedOne, 'og:image:height') === ''
     );
   }
 
