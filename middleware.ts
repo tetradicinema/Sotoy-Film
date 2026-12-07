@@ -36,6 +36,10 @@ import {
 } from './src/lib/edge/featureBody.js';
 import { selectRelatedArticlePreviews } from './src/lib/edge/relatedArticles.js';
 import {
+  SEO_LIST_FILM_TRIM,
+  selectSeoListFilms,
+} from './src/lib/edge/seoListFilms.js';
+import {
   buildPeopleListBodyHtml,
   buildPersonBodyHtml,
   buildPersonMeta,
@@ -570,8 +574,17 @@ async function buildStaticRouteResponse(
   // One failed fetch still injects the other; both failing leaves the page
   // without a list payload instead of failing the request.
   if (isListRoute && (films !== null || articles !== null)) {
+    // Home and category routes only need enough films to hydrate their first
+    // client render. /film-database, /rekomendasi-film, /komunitas and every
+    // other list route intentionally keep the full scan.
+    const trimsFilmList = cleanPath === '/' || Boolean(categoryInfo);
+    const seoListFilms =
+      trimsFilmList && films !== null
+        ? selectSeoListFilms(films, SEO_LIST_FILM_TRIM)
+        : films;
+
     finalHtml = injectSeoLists(finalHtml, {
-      films: films || [],
+      films: seoListFilms || [],
       articles: articles || [],
     });
   }

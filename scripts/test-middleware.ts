@@ -15,7 +15,8 @@
 import middleware, { isBotUserAgent, config } from '../middleware.js';
 import { STATIC_ROUTE_METADATA_CONFIG, TWITTER_CREATOR, buildArticleMetadata } from '../src/utils/seoMetadata.js';
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
-import { injectMetaTags, buildArticleBodyHtml, escapeHtml } from '../src/lib/edge/metaInjection.js';
+import { injectMetaTags, buildArticleBodyHtml, escapeHtml, injectSeoLists } from '../src/lib/edge/metaInjection.js';
+import { SEO_LIST_FILM_TRIM } from '../src/lib/edge/seoListFilms.js';
 import {
   SITE_FOOTER_LINKS,
   SITE_NAV_LINKS,
@@ -47,6 +48,8 @@ const listFetchFailure = { films: false, articles: false };
  * the shared fixture list; the override is reset after each category block.
  */
 const articleListOverride: { documents: any[] | null } = { documents: null };
+/** Lets tests supply a large film list without changing the shared fixtures. */
+const filmListOverride: { documents: any[] | null } = { documents: null };
 /** Lets tests force a TMDB failure mode for the person and franchise routes. */
 const tmdbMock: {
   person: 'ok' | 'not-found' | 'timeout';
@@ -974,6 +977,12 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
 
   // 3. Mock general fallback collection requests (Strategic fallback list)
   if (urlStr.includes('/documents/films')) {
+    if (filmListOverride.documents) {
+      return new Response(JSON.stringify({ documents: filmListOverride.documents }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
     return new Response(JSON.stringify({
       documents: [
         {
@@ -3869,6 +3878,228 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
           lists.articles.some(article => article.title === 'Published Article Title')
       );
     }
+  }
+
+  // Home and category payloads trim films to 30; other list routes stay full.
+  {
+    const BULK_FILM_COUNT = 900;
+    const BULK_ARTICLE_COUNT = 75;
+
+    const toFirestoreValue = (value: any): any => {
+      if (typeof value === 'string') return { stringValue: value };
+      if (typeof value === 'boolean') return { booleanValue: value };
+      if (typeof value === 'number') {
+        return Number.isInteger(value)
+          ? { integerValue: String(value) }
+          : { doubleValue: value };
+      }
+      if (Array.isArray(value)) {
+        return { arrayValue: { values: value.map(toFirestoreValue) } };
+      }
+      if (value && typeof value === 'object') {
+        return {
+          mapValue: {
+            fields: Object.fromEntries(
+              Object.entries(value).map(([key, entry]) => [key, toFirestoreValue(entry)])
+            ),
+          },
+        };
+      }
+      return { nullValue: null };
+    };
+
+    const encodeDoc = (collection: string, id: string, data: Record<string, any>) => ({
+      name: `projects/test/databases/(default)/documents/${collection}/${id}`,
+      fields: Object.fromEntries(
+        Object.entries(data).map(([key, value]) => [key, toFirestoreValue(value)])
+      ),
+    });
+
+    /** Same shape the #seo-lists sanitizer keeps, so before/after bytes match. */
+    const bulkFilmPayload = (rank: number): Record<string, any> => ({
+      id: `bulk-film-${rank}`,
+      slug: `bulk-film-${rank}`,
+      title: `Bulk Film ${rank}`,
+      year: 2026,
+      type: 'movie',
+      poster: `/bulk-${rank}.jpg`,
+      backdrop: `/bulk-${rank}-backdrop.jpg`,
+      director: 'Bulk Director',
+      duration: '120 min',
+      releaseDate: '2026-01-01',
+      genres: ['Drama'],
+      cast: ['Bulk Actor'],
+      tags: ['bulk'],
+      originCountry: ['US'],
+      whereToWatch: [{ platform: 'BulkStream', type: 'stream' }],
+      skorSotoy: Number(((rank * 7) % 100) / 10),
+      totalVotes: rank * 10,
+      scoreScale: 10,
+      trendingRank: rank,
+      status: 'published',
+      ...(rank === 850 || rank === 900 ? { featuredRecommendation: true } : {}),
+    });
+
+    const bulkArticleDoc = (index: number) => {
+      const day = String((index % 28) + 1).padStart(2, '0');
+      return encodeDoc('articles', `bulk-article-${index}`, {
+        id: `bulk-article-${index}`,
+        slug: `bulk-article-${index}`,
+        title: `Bulk Article ${index}`,
+        status: 'published',
+        category: 'movies',
+        publishedAt: `2026-11-${day}T09:00:00.000Z`,
+        publishedAtTimestamp: `2026-11-${day}T09:00:00.000Z`,
+      });
+    };
+
+    const bulkFilmDocs = Array.from({ length: BULK_FILM_COUNT }, (_, index) =>
+      encodeDoc('films', `bulk-film-${index + 1}`, bulkFilmPayload(index + 1))
+    );
+    const bulkFilmPayloads = Array.from({ length: BULK_FILM_COUNT }, (_, index) =>
+      bulkFilmPayload(index + 1)
+    );
+    const bulkArticleDocs = Array.from({ length: BULK_ARTICLE_COUNT }, (_, index) =>
+      bulkArticleDoc(index + 1)
+    );
+
+    filmListOverride.documents = bulkFilmDocs;
+    articleListOverride.documents = bulkArticleDocs;
+    clearSeoListsCache();
+
+    const trimmedPaths = ['/', '/kategori/movies', '/kategori/movies/reviews'];
+    const trimmedHtml: Record<string, string> = {};
+    const trimmedLists: Record<string, { films: any[]; articles: any[] }> = {};
+
+    for (const path of trimmedPaths) {
+      const response = await middleware(botRequest(path));
+      const html = await response.text();
+      const lists = extractSeoLists(html);
+      trimmedHtml[path] = html;
+      if (lists) trimmedLists[path] = lists;
+
+      check(`${path} embeds a valid #seo-lists payload`, lists !== null);
+      if (!lists) continue;
+
+      check(
+        `${path} trims the film payload to ${SEO_LIST_FILM_TRIM}`,
+        lists.films.length === SEO_LIST_FILM_TRIM
+      );
+      check(`${path} keeps exactly 50 article cards`, lists.articles.length === 50);
+      check(
+        `${path} keeps featured films below the trending cutoff`,
+        lists.films.some(film => film.id === 'bulk-film-850') &&
+          lists.films.some(film => film.id === 'bulk-film-900')
+      );
+      check(
+        `${path} orders films by trendingRank ascending`,
+        lists.films.every(
+          (film, index, all) =>
+            index === 0 ||
+            (all[index - 1]?.trendingRank ?? 99) <= (film.trendingRank ?? 99)
+        )
+      );
+    }
+
+    // The full catalogue survives on /film-database (and the other list routes).
+    const fullLists = extractSeoLists(
+      await (await middleware(botRequest('/film-database'))).text()
+    );
+    check(
+      '/film-database keeps the untrimmed 900-film list',
+      fullLists !== null && fullLists.films.length === BULK_FILM_COUNT
+    );
+
+    // The home crawler body must not change when only the film list is trimmed.
+    const homeRoot = getRootContent(trimmedHtml['/']);
+    const homeBodyArticleLinks = Array.from(
+      homeRoot.matchAll(/href=["']\/artikel\/[^"']+["']/gi)
+    );
+    const homeBodyHubLinks = new Set(
+      Array.from(
+        homeRoot.matchAll(/href=["'](\/kategori\/[^"']+)["']/gi),
+        match => match[1]
+      )
+    );
+    check(
+      'bot / body still links exactly the 20 newest articles',
+      homeBodyArticleLinks.length === 20
+    );
+    check(
+      'bot / body still links exactly the five category hubs',
+      homeBodyHubLinks.size === 5
+    );
+
+    // Byte measurement for the report: re-inject the untrimmed list into the
+    // same responses. /kategori/movies is trimmed identically by design.
+    const measure = (path: string) => {
+      const html = trimmedHtml[path];
+      const lists = trimmedLists[path];
+      if (!html || !lists) return null;
+      const beforeHtml = injectSeoLists(html, {
+        films: bulkFilmPayloads,
+        articles: lists.articles,
+      });
+      const encoder = new TextEncoder();
+      const before = encoder.encode(beforeHtml).length;
+      const after = encoder.encode(html).length;
+      return { before, after, saved: before - after };
+    };
+
+    const homeBytes = measure('/');
+    check(
+      `home response bytes: ${homeBytes?.before} -> ${homeBytes?.after} (saved ${homeBytes?.saved})`,
+      Boolean(homeBytes && homeBytes.saved > 0)
+    );
+
+    const categoryBytes = measure('/kategori/movies');
+    check(
+      `/kategori/movies response bytes: ${categoryBytes?.before} -> ${categoryBytes?.after} (saved ${categoryBytes?.saved})`,
+      Boolean(categoryBytes && categoryBytes.saved > 0)
+    );
+
+    // A one-film scan still yields a valid, non-empty payload.
+    filmListOverride.documents = [
+      encodeDoc('films', 'bulk-film-1', bulkFilmPayload(1)),
+    ];
+    articleListOverride.documents = [bulkArticleDoc(1)];
+    clearSeoListsCache();
+    const oneFilmLists = extractSeoLists(
+      await (await middleware(botRequest('/'))).text()
+    );
+    check(
+      'a single film still produces a valid #seo-lists payload',
+      oneFilmLists !== null &&
+        oneFilmLists.films.length === 1 &&
+        oneFilmLists.films[0].id === 'bulk-film-1'
+    );
+
+    // An empty film scan keeps the current behaviour: articles still inject,
+    // and an entirely empty scan omits the script.
+    filmListOverride.documents = [];
+    articleListOverride.documents = [bulkArticleDoc(1)];
+    clearSeoListsCache();
+    const emptyFilmsLists = extractSeoLists(
+      await (await middleware(botRequest('/'))).text()
+    );
+    check(
+      'an empty film scan keeps the article-only #seo-lists payload',
+      emptyFilmsLists !== null &&
+        emptyFilmsLists.films.length === 0 &&
+        emptyFilmsLists.articles.length === 1
+    );
+
+    articleListOverride.documents = [];
+    clearSeoListsCache();
+    const emptyAllHtml = await (await middleware(botRequest('/'))).text();
+    check(
+      'an entirely empty scan still omits #seo-lists',
+      !emptyAllHtml.includes('id="seo-lists"')
+    );
+
+    filmListOverride.documents = null;
+    articleListOverride.documents = null;
+    clearSeoListsCache();
   }
 
   // Homepage crawler body: one h1, hub/legal links, newest 20 articles
