@@ -680,6 +680,7 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
         slug: { stringValue: 'published-article' },
         excerpt: { stringValue: 'This is a published article excerpt.' },
         coverImage: { stringValue: '/published-cover.jpg' },
+        coverImageAlt: { stringValue: '   ' },
         coverImageWidth: { integerValue: '1600' },
         coverImageHeight: { integerValue: '900' },
         authorId: { stringValue: 'author-1' },
@@ -710,6 +711,7 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
         slug: { stringValue: 'news-article' },
         excerpt: { stringValue: 'A news article excerpt for the phase one JSON-LD test.' },
         coverImage: { stringValue: '/news-cover.jpg' },
+        coverImageAlt: { stringValue: 'Dune "spice" & sandworm' },
         category: { stringValue: 'movies' },
         subCategory: { stringValue: 'news' },
         authorId: { stringValue: 'author-1' },
@@ -4801,6 +4803,62 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     check(
       'client article metadata twitter:creator is the site handle',
       clientMeta.twitter['twitter:creator'] === TWITTER_CREATOR
+    );
+  }
+
+  // Stored cover alt flows into og:image:alt and twitter:image:alt
+  {
+    const storedAlt = 'Dune "spice" & sandworm';
+    const escapedAlt = 'Dune &quot;spice&quot; &amp; sandworm';
+    const newsHtml = await (await middleware(botRequest('/artikel/news-article'))).text();
+    check(
+      'bot article og:image:alt uses the stored cover alt',
+      getOgContent(newsHtml, 'og:image:alt') === escapedAlt
+    );
+    check(
+      'bot article twitter:image:alt uses the stored cover alt',
+      getMetaContent(newsHtml, 'twitter:image:alt') === escapedAlt
+    );
+
+    const clientMeta = buildArticleMetadata({
+      title: 'News Article Title',
+      slug: 'news-article',
+      coverImage: '/news-cover.jpg',
+      coverImageAlt: storedAlt,
+      author: { name: 'Raka Pratama' },
+    } as any);
+    check(
+      'client article metadata uses the stored cover alt for OG and Twitter',
+      clientMeta.imageAlt === storedAlt &&
+        clientMeta.openGraph['og:image:alt'] === storedAlt &&
+        clientMeta.twitter['twitter:image:alt'] === storedAlt
+    );
+
+    const fallbackHtml = await (await middleware(botRequest('/artikel/published-article'))).text();
+    check(
+      'blank stored alt keeps the bot title fallback',
+      getOgContent(fallbackHtml, 'og:image:alt') === 'Published Article Title' &&
+        getMetaContent(fallbackHtml, 'twitter:image:alt') === 'Published Article Title'
+    );
+    const fallbackMeta = buildArticleMetadata({
+      title: 'Published Article Title',
+      slug: 'published-article',
+      coverImage: '/published-cover.jpg',
+      coverImageAlt: '   ',
+      author: { name: 'Raka Pratama' },
+    } as any);
+    check(
+      'blank stored alt keeps the client title fallback',
+      fallbackMeta.imageAlt === 'Published Article Title - Sotoy Film Pop Culture Media' &&
+        fallbackMeta.openGraph['og:image:alt'] === fallbackMeta.imageAlt &&
+        fallbackMeta.twitter['twitter:image:alt'] === fallbackMeta.imageAlt
+    );
+
+    const filmHtml = await (await middleware(botRequest('/film/breaking-bad'))).text();
+    check(
+      'non-article og:image:alt is unchanged',
+      getOgContent(filmHtml, 'og:image:alt') === 'Breaking Bad' &&
+        getMetaContent(filmHtml, 'twitter:image:alt') === 'Breaking Bad'
     );
   }
 

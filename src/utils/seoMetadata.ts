@@ -416,7 +416,10 @@ export function buildArticleMetadata(
 
   const rawImage = article.ogImage || article.coverImage || DEFAULT_IMAGE;
   const primaryImage = resolveAbsoluteUrl(rawImage, finalUrl);
-  const imageAlt = `${article.title || 'Artikel'} - ${SITE_NAME} Pop Culture Media`;
+  const storedCoverAlt =
+    typeof article.coverImageAlt === 'string' ? article.coverImageAlt.trim() : '';
+  const imageAlt =
+    storedCoverAlt || `${article.title || 'Artikel'} - ${SITE_NAME} Pop Culture Media`;
   const imageMime = getImageMimeType(primaryImage);
   // Stored cover dimensions are trusted only when the selected share image is
   // that same cover. An ogImage override has unknown dimensions.

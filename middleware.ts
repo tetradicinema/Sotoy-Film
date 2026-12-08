@@ -1337,13 +1337,17 @@ export default async function middleware(request: Request): Promise<Response> {
     };
 
     // 5. Inject meta tags and a server-rendered body block, then return HTML
+    const storedCoverAlt =
+      collection === 'articles' && typeof data.coverImageAlt === 'string'
+        ? data.coverImageAlt.trim()
+        : '';
     const metaHtml = injectMetaTags(baseHtml, {
       title,
       description,
       image,
       url: canonicalUrl,
       type,
-      imageAlt: data.title || title,
+      imageAlt: storedCoverAlt || data.title || title,
       imageWidth: imageDimensions?.width,
       imageHeight: imageDimensions?.height,
       locale: 'id_ID',

@@ -92,6 +92,7 @@ const META_FIELD_PATHS = [
   'metaDescription',
   'excerpt',
   'coverImage',
+  'coverImageAlt',
   'ogImage',
   'type',
   'status',
