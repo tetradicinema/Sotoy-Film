@@ -1946,6 +1946,25 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       'bot article body contains the excerpt and article text',
       root.includes('This is a published article excerpt.') && root.includes('sweeping epic')
     );
+
+    const coverImg =
+      /<img\b[^>]*\bsrc=["']\/published-cover\.jpg["'][^>]*>/i.exec(root)?.[0] || '';
+    check(
+      'bot article body emits the cover image once with the stored src',
+      (root.match(/<img\b[^>]*\bsrc=["']\/published-cover\.jpg["']/gi) || []).length === 1
+    );
+    check(
+      'bot article body cover alt falls back to the title when coverImageAlt is blank',
+      coverImg.includes('alt="Published Article Title"')
+    );
+
+    const filmRoot = getRootContent(
+      await (await middleware(botRequest('/film/breaking-bad'))).text()
+    );
+    check(
+      'non-article bot bodies gain no article cover image',
+      !/<img\b[^>]*\bsrc=["']\/(?:published|news)-cover\.jpg["']/i.test(filmRoot)
+    );
     check(
       'bot article body strips injected <script> markup',
       !root.includes('<script>') && !root.includes('alert(') && root.includes('sweeping epic')
@@ -1988,6 +2007,15 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     } catch {
       newsSchema = null;
     }
+
+    const newsCoverImg =
+      /<img\b[^>]*\bsrc=["']\/news-cover\.jpg["'][^>]*>/i.exec(
+        getRootContent(newsHtml)
+      )?.[0] || '';
+    check(
+      'bot article body cover alt uses the stored coverImageAlt with quotes and ampersands escaped',
+      newsCoverImg.includes('alt="Dune &quot;spice&quot; &amp; sandworm"')
+    );
 
     check(
       'news subCategory emits a NewsArticle',

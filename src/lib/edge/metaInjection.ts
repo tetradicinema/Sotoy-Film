@@ -1003,6 +1003,19 @@ export function buildArticleBodyHtml(
   const title = toPlainText(data.title) || 'Artikel';
   parts.push(`<h1>${escapeHtml(title)}</h1>`);
 
+  // Cover image: same alt rule as the client cover (trimmed coverImageAlt,
+  // else the article title). The stored cover URL is used unchanged.
+  const coverImage =
+    typeof data.coverImage === 'string' ? data.coverImage.trim() : '';
+  if (coverImage) {
+    const coverAlt =
+      (typeof data.coverImageAlt === 'string' ? data.coverImageAlt.trim() : '') ||
+      title;
+    parts.push(
+      `<img src="${escapeHtml(coverImage)}" alt="${escapeHtml(coverAlt)}" loading="lazy" decoding="async">`
+    );
+  }
+
   const authorName =
     toPlainText(data.author?.name) ||
     (typeof data.author === 'string' ? toPlainText(data.author) : '');
