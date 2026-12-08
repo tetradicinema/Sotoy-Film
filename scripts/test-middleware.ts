@@ -42,6 +42,10 @@ import {
   CATEGORY_SLUGS,
 } from '../src/content/categoryPages.js';
 
+/** Letterboxd-style fixture: ogImage and coverImage point at the same URL. */
+const LETTERBOXD_IMAGE =
+  'https://a.ltrbxd.com/resized/film-poster/5/1/6/9/1/51691-the-grand-budapest-hotel-0-1000-0-1500-crop.jpg';
+
 // Setup Mock Fetch for Standalone, Deterministic Test Execution (Bypasses Google API Free Quota Limitations)
 const originalFetch = globalThis.fetch;
 
@@ -734,6 +738,69 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
       status: 200,
       headers: { 'content-type': 'application/json' }
     });
+  }
+
+  // Image-dedupe fixtures: same article shape, only the image fields differ.
+  const imageFixtureDoc = (
+    slug: string,
+    images: { coverImage?: string; ogImage?: string }
+  ) => ({
+    name: `projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/${slug}`,
+    fields: {
+      id: { stringValue: slug },
+      title: { stringValue: `Image Fixture ${slug}` },
+      status: { stringValue: 'published' },
+      slug: { stringValue: slug },
+      excerpt: { stringValue: 'Image dedupe fixture excerpt.' },
+      category: { stringValue: 'movies' },
+      subCategory: { stringValue: 'reviews' },
+      authorId: { stringValue: 'author-1' },
+      publishedAt: { stringValue: '2026-10-24T09:30:00.000Z' },
+      content: { stringValue: 'Image dedupe fixture body.' },
+      ...(images.coverImage !== undefined
+        ? { coverImage: { stringValue: images.coverImage } }
+        : {}),
+      ...(images.ogImage !== undefined
+        ? { ogImage: { stringValue: images.ogImage } }
+        : {}),
+      author: {
+        mapValue: {
+          fields: {
+            name: { stringValue: 'Raka Pratama' }
+          }
+        }
+      }
+    }
+  });
+
+  const imageFixtures: Record<string, { coverImage?: string; ogImage?: string }> = {
+    'letterboxd-image-article': {
+      coverImage: LETTERBOXD_IMAGE,
+      ogImage: LETTERBOXD_IMAGE
+    },
+    'two-image-article': {
+      coverImage: 'https://cdn.example.com/cover.jpg',
+      ogImage: 'https://cdn.example.com/share.jpg'
+    },
+    'cover-only-article': {
+      coverImage: 'https://cdn.example.com/cover-only.jpg'
+    },
+    'og-only-article': {
+      ogImage: 'https://cdn.example.com/og-only.jpg'
+    },
+    'blank-image-article': {
+      coverImage: '   ',
+      ogImage: ''
+    }
+  };
+
+  for (const [imageSlug, images] of Object.entries(imageFixtures)) {
+    if (urlStr.includes(`/documents/articles/${imageSlug}`)) {
+      return new Response(JSON.stringify(imageFixtureDoc(imageSlug, images)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
   }
 
   if (urlStr.includes('/documents/articles/dimension-mismatch-article')) {
@@ -2008,6 +2075,96 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
         newsSchema?.publisher?.logo?.width === clientSchema.publisher.logo.width &&
         newsSchema?.publisher?.logo?.height === clientSchema.publisher.logo.height
     );
+  }
+
+  // Article JSON-LD image dedupe (client + bot parity)
+  {
+    const fixtures: Array<{
+      slug: string;
+      coverImage: string;
+      ogImage?: string;
+      expected: string | string[];
+    }> = [
+      {
+        slug: 'letterboxd-image-article',
+        coverImage: LETTERBOXD_IMAGE,
+        ogImage: LETTERBOXD_IMAGE,
+        expected: LETTERBOXD_IMAGE
+      },
+      {
+        slug: 'two-image-article',
+        coverImage: 'https://cdn.example.com/cover.jpg',
+        ogImage: 'https://cdn.example.com/share.jpg',
+        expected: [
+          'https://cdn.example.com/share.jpg',
+          'https://cdn.example.com/cover.jpg'
+        ]
+      },
+      {
+        slug: 'cover-only-article',
+        coverImage: 'https://cdn.example.com/cover-only.jpg',
+        expected: 'https://cdn.example.com/cover-only.jpg'
+      },
+      {
+        slug: 'og-only-article',
+        coverImage: '',
+        ogImage: 'https://cdn.example.com/og-only.jpg',
+        expected: 'https://cdn.example.com/og-only.jpg'
+      },
+      {
+        slug: 'blank-image-article',
+        coverImage: '   ',
+        ogImage: '',
+        expected: 'https://www.sotoyfilm.my.id/og-default.png'
+      }
+    ];
+
+    for (const fixture of fixtures) {
+      const html = await (await middleware(botRequest(`/artikel/${fixture.slug}`))).text();
+      let botSchema: any = null;
+      try {
+        botSchema = JSON.parse(getLdJsonRaw(html));
+      } catch {
+        botSchema = null;
+      }
+
+      const clientArticle = {
+        id: fixture.slug,
+        title: `Image Fixture ${fixture.slug}`,
+        slug: fixture.slug,
+        excerpt: 'Image dedupe fixture excerpt.',
+        content: 'Image dedupe fixture body.',
+        coverImage: fixture.coverImage,
+        coverImageAlt: '',
+        ogImage: fixture.ogImage,
+        category: 'movies',
+        subCategory: 'reviews',
+        authorId: 'author-1',
+        author: {
+          id: 'author-1',
+          name: 'Raka Pratama',
+          role: 'penulis_sotoy'
+        },
+        publishedAt: '2026-10-24T09:30:00.000Z',
+        tags: [],
+        readTime: '5 menit',
+        views: 0,
+        likes: 0,
+        commentsCount: 0
+      } as Article;
+      const clientSchema = createArticleSchemaFromArticle(clientArticle);
+
+      check(
+        `${fixture.slug}: bot JSON-LD image has the expected value`,
+        JSON.stringify(botSchema?.image) === JSON.stringify(fixture.expected),
+        `expected ${JSON.stringify(fixture.expected)}, got ${JSON.stringify(botSchema?.image)}`
+      );
+      check(
+        `${fixture.slug}: client and bot JSON-LD image match`,
+        JSON.stringify(clientSchema.image) === JSON.stringify(botSchema?.image),
+        `client ${JSON.stringify(clientSchema.image)}, bot ${JSON.stringify(botSchema?.image)}`
+      );
+    }
   }
 
   // Articles without an authorId keep a plain byline and no author URL

@@ -7,7 +7,13 @@
  */
 
 import type { FilmItem, Article } from '../types';
-import { resolveAbsoluteUrl, resolveArticleSchemaType, DEFAULT_BASE_URL, type ArticleSchemaType } from './seoMetadata.js';
+import {
+  resolveAbsoluteUrl,
+  resolveArticleSchemaImage,
+  resolveArticleSchemaType,
+  DEFAULT_BASE_URL,
+  type ArticleSchemaType,
+} from './seoMetadata.js';
 import { resolveAggregateRating } from './aggregateRating.js';
 import { toIsoWithTimezone, pickArticleIsoDate } from '../lib/edge/isoDate.js';
 
@@ -320,10 +326,10 @@ export const PUBLISHER_LOGO_HEIGHT = 512;
 export function generateArticleSchema(input: ArticleSchemaInput) {
   const canonicalUrl = resolveAbsoluteUrl(input.url);
 
-  // Array of image formats
-  const images = Array.isArray(input.image)
-    ? input.image.filter(Boolean).map(img => resolveAbsoluteUrl(img))
-    : [resolveAbsoluteUrl(input.image)];
+  // Array of image formats: absolute URLs, no exact duplicates.
+  const image = resolveArticleSchemaImage(
+    Array.isArray(input.image) ? input.image : [input.image]
+  );
 
   // Plaintext word count
   const plainContent = stripHtmlTags(input.content || input.description);
@@ -338,7 +344,7 @@ export function generateArticleSchema(input: ArticleSchemaInput) {
     '@type': input.articleType || 'Article',
     headline: input.title.slice(0, 110),
     description: stripHtmlTags(input.description).slice(0, 250),
-    image: images.length === 1 ? images[0] : images,
+    image,
     datePublished: input.datePublished,
     dateModified: input.dateModified || input.datePublished,
     inLanguage: 'id',
@@ -549,14 +555,14 @@ export function createArticleSchemaFromArticle(
   const slug = article.slug || article.id;
   const canonicalUrl = options?.currentUrl || `${DEFAULT_BASE_URL}/artikel/${encodeURIComponent(slug)}`;
 
-  const images = [article.ogImage, article.coverImage].filter(Boolean) as string[];
+  const image = resolveArticleSchemaImage([article.ogImage, article.coverImage]);
   const datePublished = pickArticleIsoDate(article, 'published');
   const dateModified = pickArticleIsoDate(article, 'modified');
 
   return generateArticleSchema({
     title: article.seoTitle || article.title,
     description: article.metaDescription || article.excerpt || (article.content ? article.content.slice(0, 160) : ''),
-    image: images.length > 0 ? images : '/og-default.png',
+    image: image ?? '/og-default.png',
     url: canonicalUrl,
     datePublished,
     dateModified,

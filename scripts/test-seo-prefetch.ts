@@ -1514,11 +1514,16 @@ async function runSitemapChecks(): Promise<void> {
 
     const fixtureRun = makeRes();
     await handleSitemapRequest({ url: '/api/sitemap', query: {} }, fixtureRun.res);
-    const expectedFixture = fs.readFileSync(sitemapFixturePath, 'utf-8');
+    // The fixture is checked in, so Windows checkouts may use CRLF. Compare
+    // the generated LF XML against an LF-normalized fixture.
+    const expectedFixture = fs
+      .readFileSync(sitemapFixturePath, 'utf-8')
+      .replace(/\r\n/g, '\n');
+    const actualFixture = fixtureRun.state.body.replace(/\r\n/g, '\n');
     check(
-      'sitemap output for fixed data matches the stored fixture byte-for-byte',
-      fixtureRun.state.body === expectedFixture,
-      `expected ${expectedFixture.length} bytes, got ${fixtureRun.state.body.length}`
+      'sitemap output for fixed data matches the stored fixture',
+      actualFixture === expectedFixture,
+      `expected ${expectedFixture.length} bytes, got ${actualFixture.length}`
     );
 
     // More than one 300-row page: every film must come back once, in the same

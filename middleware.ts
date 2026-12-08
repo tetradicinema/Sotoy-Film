@@ -52,7 +52,7 @@ import {
   fetchFranchiseForSeo,
   parseFranchiseRouteId,
 } from './src/lib/edge/franchiseMeta.js';
-import { buildRouteMetadata, buildUserMetadata, resolveAbsoluteUrl, resolveArticleSchemaType, resolveOgImageDimensions, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
+import { buildRouteMetadata, buildUserMetadata, resolveAbsoluteUrl, resolveArticleSchemaImage, resolveArticleSchemaType, resolveOgImageDimensions, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
 import { hasFilmEditorialValue } from './src/utils/filmIndexing.js';
 import type { User } from './src/types/index.js';
 import { resolveAggregateRating } from './src/utils/aggregateRating.js';
@@ -1268,9 +1268,7 @@ export default async function middleware(request: Request): Promise<Response> {
         : typeof data.author?.avatarURL === 'string' && data.author.avatarURL.trim()
           ? data.author.avatarURL.trim()
           : '';
-    const articleSchemaImages = [data.ogImage, data.coverImage]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-      .map(value => resolveAbsoluteUrl(value));
+    const articleSchemaImage = resolveArticleSchemaImage([data.ogImage, data.coverImage]);
     const articleKeywords = Array.isArray(data.tags)
       ? data.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
       : [];
@@ -1305,12 +1303,7 @@ export default async function middleware(request: Request): Promise<Response> {
       '@type': resolveArticleSchemaType(data),
       headline: (data.seoTitle || data.title || title).slice(0, 110),
       description: articleSchemaDescription,
-      image:
-        articleSchemaImages.length === 1
-          ? articleSchemaImages[0]
-          : articleSchemaImages.length > 1
-            ? articleSchemaImages
-            : image,
+      image: articleSchemaImage ?? image,
       datePublished: publishedTime,
       dateModified: modifiedTime || publishedTime,
       inLanguage: 'id',

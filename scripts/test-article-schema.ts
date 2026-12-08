@@ -13,6 +13,7 @@ import {
   PUBLISHER_LOGO_WIDTH,
 } from '../src/utils/schemaHelpers.js';
 import {
+  resolveArticleSchemaImage,
   resolveArticleSchemaType,
   DEFAULT_BASE_URL,
 } from '../src/utils/seoMetadata.js';
@@ -129,6 +130,71 @@ check(
   'schema image is absolute',
   typeof schema.image === 'string' &&
     schema.image === `${DEFAULT_BASE_URL}/cover-depan.jpg`
+);
+
+// 3b. Article image dedupe (exact URL, order-preserving)
+const LETTERBOXD_IMAGE =
+  'https://a.ltrbxd.com/resized/film-poster/5/1/6/9/1/51691-the-grand-budapest-hotel-0-1000-0-1500-crop.jpg';
+
+const duplicateImageSchema = createArticleSchemaFromArticle(
+  makeArticle({ ogImage: LETTERBOXD_IMAGE, coverImage: LETTERBOXD_IMAGE })
+);
+check(
+  'identical ogImage and coverImage emit one string image',
+  duplicateImageSchema.image === LETTERBOXD_IMAGE
+);
+
+const twoImageSchema = createArticleSchemaFromArticle(
+  makeArticle({ ogImage: '/share.jpg', coverImage: '/cover.jpg' })
+);
+check(
+  'different ogImage and coverImage keep both URLs in order',
+  Array.isArray(twoImageSchema.image) &&
+    twoImageSchema.image.length === 2 &&
+    twoImageSchema.image[0] === `${DEFAULT_BASE_URL}/share.jpg` &&
+    twoImageSchema.image[1] === `${DEFAULT_BASE_URL}/cover.jpg`
+);
+
+const coverOnlySchema = createArticleSchemaFromArticle(
+  makeArticle({ coverImage: '/cover-only.jpg' })
+);
+check(
+  'only coverImage emits a single string image',
+  coverOnlySchema.image === `${DEFAULT_BASE_URL}/cover-only.jpg`
+);
+
+const ogOnlySchema = createArticleSchemaFromArticle(
+  makeArticle({ coverImage: '', ogImage: '/og-only.jpg' })
+);
+check(
+  'only ogImage emits a single string image',
+  ogOnlySchema.image === `${DEFAULT_BASE_URL}/og-only.jpg`
+);
+
+const whitespaceImageSchema = createArticleSchemaFromArticle(
+  makeArticle({ ogImage: '   ', coverImage: '/real-cover.jpg' })
+);
+check(
+  'whitespace-only image entries are ignored',
+  whitespaceImageSchema.image === `${DEFAULT_BASE_URL}/real-cover.jpg`
+);
+
+const emptyImageSchema = createArticleSchemaFromArticle(
+  makeArticle({ ogImage: '', coverImage: '  ' })
+);
+check(
+  'no usable image keeps the existing default image fallback',
+  emptyImageSchema.image === `${DEFAULT_BASE_URL}/og-default.png`
+);
+
+check(
+  'image helper returns undefined for no usable entries',
+  resolveArticleSchemaImage(['', '   ', null, undefined]) === undefined
+);
+check(
+  'image helper dedupes after resolving relative and absolute forms',
+  resolveArticleSchemaImage(['/same.jpg', `${DEFAULT_BASE_URL}/same.jpg`]) ===
+    `${DEFAULT_BASE_URL}/same.jpg`
 );
 check(
   'schema has stored datePublished',

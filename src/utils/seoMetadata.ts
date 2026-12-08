@@ -142,6 +142,42 @@ export function resolveArticleSchemaType(
   return subCategory === 'news' || subCategory === 'gear-news' ? 'NewsArticle' : 'Article';
 }
 
+/**
+ * Resolves the Article/NewsArticle JSON-LD `image` value from raw candidates.
+ *
+ * - Ignores missing/non-string, empty and whitespace-only values.
+ * - Resolves each candidate to an absolute URL, then removes exact duplicate
+ *   URL strings while preserving first-seen order (e.g. an identical ogImage
+ *   and coverImage emit once).
+ * - Returns a single string for one unique URL (the existing single-image
+ *   shape), an array for two or more, and undefined for none so the caller can
+ *   omit the field (or apply its existing fallback).
+ *
+ * Shared by the client schema builder and the edge middleware so the two
+ * layers cannot drift.
+ */
+export function resolveArticleSchemaImage(
+  candidates: ReadonlyArray<unknown>
+): string | string[] | undefined {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+
+    const url = resolveAbsoluteUrl(trimmed);
+    if (!url || seen.has(url)) continue;
+
+    seen.add(url);
+    unique.push(url);
+  }
+
+  if (unique.length === 0) return undefined;
+  return unique.length === 1 ? unique[0] : unique;
+}
+
 export interface OgImageDimensions {
   width: string;
   height: string;
