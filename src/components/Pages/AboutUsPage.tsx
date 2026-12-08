@@ -10,11 +10,11 @@ import {
   ExternalLink,
   Handshake,
   Instagram,
-  Music2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AdBannerSlot } from '../Common/AdBannerSlot';
 import { SmartLink } from '../Common/SmartLink';
+import TikTokIcon from '../Common/TikTokIcon';
 import {
   ABOUT_PAGE_CONTENT,
   ABOUT_TEAM,
@@ -174,10 +174,7 @@ const ContactLinks: React.FC<{ section: ContentSection }> = ({ section }) => {
               aria-label={`${link.label} — buka TikTok Sotoy Film di tab baru`}
               className={`${CONTACT_BUTTON_BASE} border border-white/20 bg-black hover:bg-[#101010] shadow-[0_0_16px_rgba(37,244,238,0.25),0_0_16px_rgba(254,44,85,0.25)] hover:shadow-[0_0_22px_rgba(37,244,238,0.45),0_0_22px_rgba(254,44,85,0.45)]`}
             >
-              <Music2
-                aria-hidden="true"
-                className="w-5 h-5 drop-shadow-[0_0_5px_rgba(37,244,238,0.8)]"
-              />
+              <TikTokIcon className="w-5 h-5" size={20} />
               <span>{link.label}</span>
             </a>
           );

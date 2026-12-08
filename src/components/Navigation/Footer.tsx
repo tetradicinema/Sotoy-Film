@@ -1,7 +1,8 @@
 import React from 'react';
-import { Clapperboard, Star, Info, Shield, Scale, Briefcase, HelpCircle, ScrollText, Instagram, Music2, Cookie } from 'lucide-react';
+import { Clapperboard, Star, Info, Shield, Scale, Briefcase, HelpCircle, ScrollText, Instagram, Cookie } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SmartLink } from '../Common/SmartLink';
+import TikTokIcon from '../Common/TikTokIcon';
 import { buildCategoryPath } from '../../utils/entityPaths';
 
 export const Footer: React.FC = () => {
@@ -60,7 +61,7 @@ export const Footer: React.FC = () => {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-slate-400 hover:text-[#FF2E7E] transition-colors text-[11px] font-semibold"
               >
-                <Music2 className="w-3.5 h-3.5" />
+                <TikTokIcon className="w-3.5 h-3.5" size={14} />
                 <span>TikTok</span>
               </a>
             </div>

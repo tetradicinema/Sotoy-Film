@@ -10,12 +10,12 @@ import {
   Instagram,
   Linkedin,
   Music,
-  Music2,
   Plus,
   Trash2,
   Youtube,
 } from 'lucide-react';
 import { ProfileLink, ProfileLinkPlatform } from '../../types';
+import TikTokIcon from './TikTokIcon';
 import {
   detectPlatform,
   createProfileLinkId,
@@ -38,7 +38,7 @@ export const PLATFORM_META: Record<
   { label: string; Icon: React.ComponentType<{ className?: string }> }
 > = {
   instagram: { label: 'Instagram', Icon: Instagram },
-  tiktok: { label: 'TikTok', Icon: Music2 },
+  tiktok: { label: 'TikTok', Icon: TikTokIcon },
   youtube: { label: 'YouTube', Icon: Youtube },
   x: { label: 'X (Twitter)', Icon: AtSign },
   facebook: { label: 'Facebook', Icon: Facebook },
