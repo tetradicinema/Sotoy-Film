@@ -52,12 +52,19 @@ import {
   fetchFranchiseForSeo,
   parseFranchiseRouteId,
 } from './src/lib/edge/franchiseMeta.js';
-import { buildRouteMetadata, buildUserMetadata, resolveOgImageDimensions, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
+import { buildRouteMetadata, buildUserMetadata, resolveAbsoluteUrl, resolveArticleSchemaType, resolveOgImageDimensions, STATIC_ROUTE_METADATA_CONFIG } from './src/utils/seoMetadata.js';
 import { hasFilmEditorialValue } from './src/utils/filmIndexing.js';
 import type { User } from './src/types/index.js';
 import { resolveAggregateRating } from './src/utils/aggregateRating.js';
 import { pickArticleIsoDate } from './src/lib/edge/isoDate.js';
-import { generateAboutPageSchema } from './src/utils/schemaHelpers.js';
+import {
+  generateAboutPageSchema,
+  stripHtmlTags,
+  PUBLISHER_LOGO_HEIGHT,
+  PUBLISHER_LOGO_URL,
+  PUBLISHER_LOGO_WIDTH,
+  PUBLISHER_NAME,
+} from './src/utils/schemaHelpers.js';
 
 // Re-export for unit tests and external consumers
 export { isBotUserAgent, isSearchCrawlerUserAgent };
@@ -1248,6 +1255,27 @@ export default async function middleware(request: Request): Promise<Response> {
           ? data.author.id.trim()
           : '';
 
+    // Keep the article JSON-LD field set aligned with the client so crawlers
+    // see the same values before and after hydration (wordCount/articleBody
+    // stay client-only because the edge may only have meta fields).
+    const articleAuthorName =
+      typeof data.author?.name === 'string' && data.author.name.trim()
+        ? data.author.name.trim()
+        : 'Tim Redaksi';
+    const articleAuthorAvatar =
+      typeof data.author?.avatar === 'string' && data.author.avatar.trim()
+        ? data.author.avatar.trim()
+        : typeof data.author?.avatarURL === 'string' && data.author.avatarURL.trim()
+          ? data.author.avatarURL.trim()
+          : '';
+    const articleSchemaImages = [data.ogImage, data.coverImage]
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      .map(value => resolveAbsoluteUrl(value));
+    const articleKeywords = Array.isArray(data.tags)
+      ? data.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+      : [];
+    const articleSchemaDescription = stripHtmlTags(rawDescription).slice(0, 250);
+
     // 4. Fetch the base index.html from origin (5-minute shell cache)
     let baseHtml = await fetchBaseHtml(request);
     if (!baseHtml) {
@@ -1274,24 +1302,36 @@ export default async function middleware(request: Request): Promise<Response> {
       }) ?? undefined,
     } : {
       '@context': 'https://schema.org',
-      '@type': 'NewsArticle',
-      headline: data.seoTitle || data.title || title,
-      description,
-      image: [image],
+      '@type': resolveArticleSchemaType(data),
+      headline: (data.seoTitle || data.title || title).slice(0, 110),
+      description: articleSchemaDescription,
+      image:
+        articleSchemaImages.length === 1
+          ? articleSchemaImages[0]
+          : articleSchemaImages.length > 1
+            ? articleSchemaImages
+            : image,
       datePublished: publishedTime,
-      dateModified: modifiedTime,
-      author: data.author?.name
-        ? {
-            '@type': 'Person',
-            name: data.author.name,
-            url: authorId ? `${baseUrl}/user/${encodeURIComponent(authorId)}` : undefined,
-          }
-        : undefined,
+      dateModified: modifiedTime || publishedTime,
+      inLanguage: 'id',
+      articleSection: data.category || 'Movies',
+      keywords: articleKeywords.length > 0 ? articleKeywords.join(', ') : undefined,
+      author: {
+        '@type': 'Person',
+        name: articleAuthorName,
+        url: authorId ? `${baseUrl}/user/${encodeURIComponent(authorId)}` : undefined,
+        image: articleAuthorAvatar ? resolveAbsoluteUrl(articleAuthorAvatar) : undefined,
+      },
       publisher: {
         '@type': 'Organization',
-        name: 'Sotoy Film',
+        name: PUBLISHER_NAME,
         url: baseUrl,
-        logo: { '@type': 'ImageObject', url: `${baseUrl}/sotoy-search-logo-v3-padded.png` },
+        logo: {
+          '@type': 'ImageObject',
+          url: PUBLISHER_LOGO_URL,
+          width: PUBLISHER_LOGO_WIDTH,
+          height: PUBLISHER_LOGO_HEIGHT,
+        },
       },
       mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
     };

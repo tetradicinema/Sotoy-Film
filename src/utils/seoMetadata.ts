@@ -127,6 +127,21 @@ export function resolveAbsoluteUrl(urlStr?: string, baseUrl: string = DEFAULT_BA
   return `${cleanBase}${cleanPath}`;
 }
 
+export type ArticleSchemaType = 'NewsArticle' | 'Article';
+
+/**
+ * Shared classifier for the article JSON-LD `@type`. Only news-style
+ * sub-categories are NewsArticle; lists, reviews and every other (or missing)
+ * sub-category stay a generic Article. Never returns Review.
+ */
+export function resolveArticleSchemaType(
+  article?: { subCategory?: string | null } | null
+): ArticleSchemaType {
+  const subCategory =
+    typeof article?.subCategory === 'string' ? article.subCategory.trim().toLowerCase() : '';
+  return subCategory === 'news' || subCategory === 'gear-news' ? 'NewsArticle' : 'Article';
+}
+
 export interface OgImageDimensions {
   width: string;
   height: string;

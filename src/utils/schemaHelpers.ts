@@ -7,7 +7,7 @@
  */
 
 import type { FilmItem, Article } from '../types';
-import { resolveAbsoluteUrl, DEFAULT_BASE_URL } from './seoMetadata.js';
+import { resolveAbsoluteUrl, resolveArticleSchemaType, DEFAULT_BASE_URL, type ArticleSchemaType } from './seoMetadata.js';
 import { resolveAggregateRating } from './aggregateRating.js';
 import { toIsoWithTimezone, pickArticleIsoDate } from '../lib/edge/isoDate.js';
 
@@ -303,10 +303,19 @@ export interface ArticleSchemaInput {
   category?: string;
   keywords?: string[];
   content?: string;
+  /** Resolved by resolveArticleSchemaType(); defaults to the safe generic Article. */
+  articleType?: ArticleSchemaType;
 }
 
+/** Shared publisher identity for JSON-LD across client and edge. */
+export const PUBLISHER_NAME = 'Sotoy Film';
+export const PUBLISHER_LOGO_URL = `${DEFAULT_BASE_URL}/sotoy-search-logo-v3-padded.png`;
+export const PUBLISHER_LOGO_WIDTH = 512;
+export const PUBLISHER_LOGO_HEIGHT = 512;
+
 /**
- * Generates NewsArticle Schema compliant with Google Search Central news/blog rich snippets.
+ * Generates an Article/NewsArticle Schema compliant with Google Search Central
+ * article rich results.
  */
 export function generateArticleSchema(input: ArticleSchemaInput) {
   const canonicalUrl = resolveAbsoluteUrl(input.url);
@@ -326,7 +335,7 @@ export function generateArticleSchema(input: ArticleSchemaInput) {
 
   return {
     '@context': 'https://schema.org',
-    '@type': 'NewsArticle',
+    '@type': input.articleType || 'Article',
     headline: input.title.slice(0, 110),
     description: stripHtmlTags(input.description).slice(0, 250),
     image: images.length === 1 ? images[0] : images,
@@ -349,16 +358,13 @@ export function generateArticleSchema(input: ArticleSchemaInput) {
     },
     publisher: {
       '@type': 'Organization',
-      name: input.publisherName || 'Sotoy Film',
+      name: input.publisherName || PUBLISHER_NAME,
       url: DEFAULT_BASE_URL,
       logo: {
         '@type': 'ImageObject',
-        url: resolveAbsoluteUrl(
-          input.publisherLogo ||
-            'https://www.sotoyfilm.my.id/sotoy-search-logo-v3-padded.png'
-        ),
-        width: 512,
-        height: 512,
+        url: resolveAbsoluteUrl(input.publisherLogo || PUBLISHER_LOGO_URL),
+        width: PUBLISHER_LOGO_WIDTH,
+        height: PUBLISHER_LOGO_HEIGHT,
       },
     },
   };
@@ -525,7 +531,7 @@ export function createMovieSchemaFromFilm(
 }
 
 /**
- * Dynamically converts an Article into a Schema.org NewsArticle structure.
+ * Dynamically converts an Article into an Article/NewsArticle structure.
  */
 export function createArticleSchemaFromArticle(
   article: Article,
@@ -560,5 +566,6 @@ export function createArticleSchemaFromArticle(
     category: article.category,
     keywords: article.tags || [],
     content: article.content,
+    articleType: resolveArticleSchemaType(article),
   });
 }

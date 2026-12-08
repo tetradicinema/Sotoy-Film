@@ -12,6 +12,7 @@
     "start": "NODE_ENV=production node dist/server.cjs",
     "lint": "tsc --noEmit",
     "test:middleware": "node --import tsx scripts/test-middleware.ts",
+    "test:article-schema": "node --import tsx scripts/test-article-schema.ts",
     "test:bot-resilience": "node --import tsx scripts/test-bot-resilience.ts",
     "test:article-slug": "node --import tsx scripts/test-article-slug.ts",
     "test:entity-paths": "node --import tsx scripts/test-entity-paths.ts",

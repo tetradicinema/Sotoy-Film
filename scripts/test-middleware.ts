@@ -23,6 +23,8 @@ import {
   resolveOgImageDimensions,
 } from '../src/utils/seoMetadata.js';
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
+import { createArticleSchemaFromArticle } from '../src/utils/schemaHelpers.js';
+import type { Article } from '../src/types/index.js';
 import { injectMetaTags, buildArticleBodyHtml, escapeHtml, injectSeoLists } from '../src/lib/edge/metaInjection.js';
 import { SEO_LIST_FILM_TRIM } from '../src/lib/edge/seoListFilms.js';
 import {
@@ -688,6 +690,40 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
             fields: {
               name: { stringValue: 'Raka Pratama' },
               email: { stringValue: 'private-author@example.com' }
+            }
+          }
+        }
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
+  if (urlStr.includes('/documents/articles/news-article')) {
+    return new Response(JSON.stringify({
+      name: 'projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/news-article',
+      fields: {
+        id: { stringValue: 'news-article' },
+        title: { stringValue: 'News Article Title' },
+        status: { stringValue: 'published' },
+        slug: { stringValue: 'news-article' },
+        excerpt: { stringValue: 'A news article excerpt for the phase one JSON-LD test.' },
+        coverImage: { stringValue: '/news-cover.jpg' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'news' },
+        authorId: { stringValue: 'author-1' },
+        publishedAt: { stringValue: '2026-10-21T09:30:00.000Z' },
+        updatedAt: { stringValue: '2026-10-22T09:30:00.000Z' },
+        content: { stringValue: '<p>News article body about a new release.</p>' },
+        tags: {
+          arrayValue: { values: [{ stringValue: 'dune' }, { stringValue: 'berita' }] }
+        },
+        author: {
+          mapValue: {
+            fields: {
+              name: { stringValue: 'Raka Pratama' },
+              avatar: { stringValue: '/raka.jpg' }
             }
           }
         }
@@ -1858,8 +1894,8 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       articleSchema = null;
     }
     check(
-      'bot article JSON-LD still parses as a NewsArticle',
-      articleSchema?.['@type'] === 'NewsArticle' &&
+      'bot article JSON-LD parses as an Article when subCategory is missing',
+      articleSchema?.['@type'] === 'Article' &&
         articleSchema?.headline === 'Published Article Title'
     );
     check(
@@ -1870,6 +1906,105 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     check(
       'bot JSON-LD author.url points to the author profile',
       articleSchema?.author?.url === 'https://www.sotoyfilm.my.id/user/author-1'
+    );
+  }
+
+  // Article JSON-LD type mapping and edge/client parity (phase 1)
+  {
+    const newsHtml = await (await middleware(botRequest('/artikel/news-article'))).text();
+    const newsSchemaRaw = getLdJsonRaw(newsHtml);
+    let newsSchema: any = null;
+    try {
+      newsSchema = newsSchemaRaw ? JSON.parse(newsSchemaRaw) : null;
+    } catch {
+      newsSchema = null;
+    }
+
+    check(
+      'news subCategory emits a NewsArticle',
+      newsSchema?.['@type'] === 'NewsArticle'
+    );
+    check(
+      'news JSON-LD has the required fields',
+      typeof newsSchema?.headline === 'string' &&
+        newsSchema.headline.length > 0 &&
+        typeof newsSchema?.image === 'string' &&
+        newsSchema.image.startsWith('https://') &&
+        newsSchema?.datePublished === '2026-10-21T09:30:00.000Z' &&
+        newsSchema?.dateModified === '2026-10-22T09:30:00.000Z' &&
+        newsSchema?.author?.name === 'Raka Pratama' &&
+        newsSchema?.publisher?.logo?.url ===
+          'https://www.sotoyfilm.my.id/sotoy-search-logo-v3-padded.png'
+    );
+    check(
+      'news JSON-LD keeps the 512x512 publisher logo',
+      newsSchema?.publisher?.logo?.width === 512 &&
+        newsSchema?.publisher?.logo?.height === 512
+    );
+    check(
+      'news JSON-LD never emits Review, aggregateRating or itemReviewed',
+      !JSON.stringify(newsSchema).includes('"Review"') &&
+        !JSON.stringify(newsSchema).includes('aggregateRating') &&
+        !JSON.stringify(newsSchema).includes('itemReviewed')
+    );
+    check('news article page emits exactly one ld+json block', countLdJson(newsHtml) === 1);
+
+    const reviewsHtml = await (await middleware(botRequest('/artikel/related-current'))).text();
+    let reviewsSchema: any = null;
+    try {
+      reviewsSchema = JSON.parse(getLdJsonRaw(reviewsHtml));
+    } catch {
+      reviewsSchema = null;
+    }
+    check(
+      'reviews subCategory stays a generic Article in phase 1',
+      reviewsSchema?.['@type'] === 'Article'
+    );
+
+    const clientArticle = {
+      id: 'news-article',
+      title: 'News Article Title',
+      slug: 'news-article',
+      excerpt: 'A news article excerpt for the phase one JSON-LD test.',
+      content: '<p>News article body about a new release.</p>',
+      coverImage: '/news-cover.jpg',
+      category: 'movies',
+      subCategory: 'news',
+      authorId: 'author-1',
+      author: {
+        id: 'author-1',
+        name: 'Raka Pratama',
+        avatar: '/raka.jpg',
+        role: 'penulis_sotoy',
+      },
+      publishedAt: '2026-10-21T09:30:00.000Z',
+      updatedAt: '2026-10-22T09:30:00.000Z',
+      readTime: '5 menit',
+      views: 0,
+      likes: 0,
+      commentsCount: 0,
+      tags: ['dune', 'berita'],
+    } as Article;
+    const clientSchema = createArticleSchemaFromArticle(clientArticle, {
+      currentUrl: 'https://www.sotoyfilm.my.id/artikel/news-article',
+      authorName: 'Raka Pratama',
+    });
+
+    check(
+      'bot and client article JSON-LD agree on the shared fields',
+      newsSchema?.['@type'] === clientSchema['@type'] &&
+        newsSchema?.headline === clientSchema.headline &&
+        newsSchema?.description === clientSchema.description &&
+        newsSchema?.datePublished === clientSchema.datePublished &&
+        newsSchema?.dateModified === clientSchema.dateModified &&
+        newsSchema?.author?.name === clientSchema.author.name &&
+        newsSchema?.author?.url === clientSchema.author.url &&
+        newsSchema?.articleSection === clientSchema.articleSection &&
+        newsSchema?.keywords === clientSchema.keywords &&
+        newsSchema?.inLanguage === clientSchema.inLanguage &&
+        newsSchema?.publisher?.logo?.url === clientSchema.publisher.logo.url &&
+        newsSchema?.publisher?.logo?.width === clientSchema.publisher.logo.width &&
+        newsSchema?.publisher?.logo?.height === clientSchema.publisher.logo.height
     );
   }
 
