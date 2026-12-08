@@ -5,6 +5,9 @@
  *   npm run test:seo-prefetch
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   FALLBACK_HTML_TEMPLATE,
   PREFETCH_MAX_LENGTH,
@@ -25,7 +28,18 @@ import {
   shouldKeepSeoList,
   shouldSkipLoadingFlag,
 } from '../src/lib/edge/firestoreRest.js';
-import { handleSitemapRequest } from '../api/sitemap.js';
+import {
+  SITEMAP_READ_DEADLINE_MS,
+  handleSitemapRequest,
+} from '../api/sitemap.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const sitemapFixturePath = path.join(
+  __dirname,
+  'fixtures',
+  'sitemap-fixed-data.xml'
+);
 
 interface Check {
   name: string;
@@ -1409,6 +1423,246 @@ async function runSitemapChecks(): Promise<void> {
     } finally {
       console.warn = realWarn;
     }
+
+    // Fixed dataset: the XML must stay byte-identical to the fixture captured
+    // before the read was parallelised (same URLs, order, dates and headers).
+    const fixedArticles = [
+      typedDoc('articles', 'fixed-a1', {
+        slug: { stringValue: 'fixed-a1' },
+        title: { stringValue: 'Fixed A1' },
+        authorId: { stringValue: 'author-1' },
+        status: { stringValue: 'published' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+        updatedAt: { stringValue: '2026-10-21T08:00:00.000Z' },
+      }),
+      typedDoc('articles', 'fixed-a2', {
+        slug: { stringValue: 'fixed-a2' },
+        title: { stringValue: 'Fixed A2' },
+        authorId: { stringValue: 'author-1' },
+        status: { stringValue: 'published' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+      }),
+      typedDoc('articles', 'fixed-a3', {
+        slug: { stringValue: 'fixed-a3' },
+        title: { stringValue: 'Fixed A3' },
+        authorId: { stringValue: 'author-2' },
+        status: { stringValue: 'published' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+        publishedAtTimestamp: { stringValue: '2026-10-06T06:34:45.769Z' },
+      }),
+      typedDoc('articles', 'fixed-a4', {
+        slug: { stringValue: 'fixed-a4' },
+        title: { stringValue: 'Fixed A4' },
+        status: { stringValue: 'published' },
+        category: { stringValue: 'movies' },
+        createdAt: { stringValue: '2026-10-05T00:00:00.000Z' },
+      }),
+      typedDoc('articles', 'fixed-draft', {
+        slug: { stringValue: 'fixed-draft' },
+        title: { stringValue: 'Fixed Draft' },
+        status: { stringValue: 'draft' },
+        category: { stringValue: 'movies' },
+      }),
+    ];
+    const fixedFilms = [
+      typedDoc('films', 'fixed-f1', {
+        slug: { stringValue: 'fixed-f1' },
+        title: { stringValue: 'Fixed F1' },
+        totalVotes: { integerValue: '3' },
+        updatedAt: { stringValue: '2026-10-22T08:00:00.000Z' },
+      }),
+      typedDoc('films', 'fixed-f2', {
+        slug: { stringValue: 'fixed-f2' },
+        title: { stringValue: 'Fixed F2' },
+        criticVotes: { integerValue: '1' },
+      }),
+      typedDoc('films', 'fixed-f3', {
+        slug: { stringValue: 'fixed-f3' },
+        title: { stringValue: 'Fixed F3' },
+        totalVotes: { integerValue: '0' },
+      }),
+      typedDoc('films', 'fixed-f4', {
+        slug: { stringValue: 'fixed-f4' },
+        title: { stringValue: 'Fixed F4' },
+        totalVotes: { integerValue: '5' },
+        createdAt: { stringValue: '2026-09-30T00:00:00.000Z' },
+      }),
+    ];
+
+    globalThis.fetch = (async (url: any, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (!urlStr.includes(':runQuery')) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const collectionId = body?.structuredQuery?.from?.[0]?.collectionId;
+      const offset = Number(body?.structuredQuery?.offset ?? 0);
+      const rows =
+        collectionId === 'articles'
+          ? fixedArticles
+          : collectionId === 'films'
+            ? fixedFilms
+            : [];
+      return new Response(JSON.stringify(offset > 0 ? [] : rows), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const fixtureRun = makeRes();
+    await handleSitemapRequest({ url: '/api/sitemap', query: {} }, fixtureRun.res);
+    const expectedFixture = fs.readFileSync(sitemapFixturePath, 'utf-8');
+    check(
+      'sitemap output for fixed data matches the stored fixture byte-for-byte',
+      fixtureRun.state.body === expectedFixture,
+      `expected ${expectedFixture.length} bytes, got ${fixtureRun.state.body.length}`
+    );
+
+    // More than one 300-row page: every film must come back once, in the same
+    // order as the sequential scan, and at most 3 page requests may overlap.
+    const bulkSize = 650;
+    const bulkFilms = Array.from({ length: bulkSize }, (_, index) => {
+      const id = `bulk-${String(index).padStart(4, '0')}`;
+      return typedDoc('films', id, {
+        slug: { stringValue: id },
+        title: { stringValue: `Bulk Film ${index}` },
+        totalVotes: { integerValue: '3' },
+      });
+    });
+    let filmsInFlight = 0;
+    let maxFilmsInFlight = 0;
+    const filmOffsets: number[] = [];
+
+    globalThis.fetch = (async (url: any, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (!urlStr.includes(':runQuery')) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const collectionId = body?.structuredQuery?.from?.[0]?.collectionId;
+      const offset = Number(body?.structuredQuery?.offset ?? 0);
+
+      if (collectionId === 'articles') {
+        return new Response(
+          JSON.stringify([
+            typedDoc('articles', 'bulk-article', {
+              slug: { stringValue: 'bulk-article' },
+              title: { stringValue: 'Bulk Article' },
+              status: { stringValue: 'published' },
+            }),
+          ]),
+          { status: 200 }
+        );
+      }
+
+      filmOffsets.push(offset);
+      filmsInFlight += 1;
+      maxFilmsInFlight = Math.max(maxFilmsInFlight, filmsInFlight);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      filmsInFlight -= 1;
+      return new Response(JSON.stringify(bulkFilms.slice(offset, offset + 300)), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    const bulkRun = makeRes();
+    await handleSitemapRequest({ url: '/api/sitemap', query: {} }, bulkRun.res);
+    const bulkFilmLocs = (
+      bulkRun.state.body.match(
+        /<loc>https:\/\/www\.sotoyfilm\.my\.id\/film\/[^<]+<\/loc>/g
+      ) || []
+    ).map(block => block.replace(/^<loc>|<\/loc>$/g, ''));
+    const expectedBulkLocs = bulkFilms.map(
+      doc => `https://www.sotoyfilm.my.id/film/${doc.document.fields.slug.stringValue}`
+    );
+
+    check(
+      'multi-page film scan returns all 650 rows in original order',
+      bulkFilmLocs.length === bulkSize &&
+        bulkFilmLocs.every((loc, index) => loc === expectedBulkLocs[index]),
+      `got ${bulkFilmLocs.length} film locs`
+    );
+    check(
+      'multi-page film scan fetches pages beyond the first',
+      filmOffsets.includes(300) && filmOffsets.includes(600)
+    );
+    check(
+      'multi-page film scan never exceeds concurrency 3',
+      maxFilmsInFlight === 3,
+      `max in flight=${maxFilmsInFlight}`
+    );
+
+    // A stalled later page must be cut off by the single 8 s read deadline,
+    // not by the platform, and the handler must fall back to the snapshot.
+    const deadlineFilms = bulkFilms.slice(0, 300);
+    globalThis.fetch = (async (url: any, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (!urlStr.includes(':runQuery')) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const collectionId = body?.structuredQuery?.from?.[0]?.collectionId;
+      const offset = Number(body?.structuredQuery?.offset ?? 0);
+
+      if (collectionId === 'articles') {
+        return new Response(
+          JSON.stringify([
+            typedDoc('articles', 'deadline-article', {
+              slug: { stringValue: 'deadline-article' },
+              title: { stringValue: 'Deadline Article' },
+              status: { stringValue: 'published' },
+            }),
+          ]),
+          { status: 200 }
+        );
+      }
+
+      if (offset === 0) {
+        // Slow but inside the 6 s per-request timeout; the batch below starts
+        // around t=3 s, so its own timeout (t=9 s) loses to the 8 s deadline.
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        return new Response(JSON.stringify(deadlineFilms), { status: 200 });
+      }
+
+      return new Promise<Response>((_, reject) => {
+        const signal = init?.signal;
+        if (!signal) return;
+        signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('Aborted', 'AbortError')),
+          { once: true }
+        );
+      });
+    }) as typeof fetch;
+
+    const snapshotXml = fs.readFileSync(
+      path.join(__dirname, '..', 'data', 'sitemap-snapshot.xml'),
+      'utf-8'
+    );
+    const realWarnDeadline = console.warn;
+    console.warn = () => {};
+    const deadlineStart = Date.now();
+    const deadlineRun = makeRes();
+    try {
+      await handleSitemapRequest({ url: '/api/sitemap', query: {} }, deadlineRun.res);
+    } finally {
+      console.warn = realWarnDeadline;
+    }
+    const deadlineElapsed = Date.now() - deadlineStart;
+
+    check(
+      'global deadline aborts a stalled page and serves the snapshot within budget',
+      deadlineElapsed >= SITEMAP_READ_DEADLINE_MS - 1000 &&
+        deadlineElapsed <= SITEMAP_READ_DEADLINE_MS + 3000 &&
+        deadlineRun.state.status === 200 &&
+        deadlineRun.state.body === snapshotXml &&
+        deadlineRun.state.headers['cache-control'] ===
+          'public, s-maxage=300, stale-while-revalidate=600',
+      `elapsed=${deadlineElapsed}ms status=${deadlineRun.state.status}`
+    );
   } finally {
     globalThis.fetch = realFetch;
   }

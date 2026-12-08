@@ -19,6 +19,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import middleware, { clearBotResilienceCaches } from '../middleware.js';
@@ -263,6 +264,42 @@ async function runSitemapTests(): Promise<void> {
     );
   } finally {
     fs.writeFileSync(snapshotPath, snapshotXml, 'utf-8');
+  }
+
+  // Repeated 503s must never be cached. Run from an empty working directory so
+  // no snapshot is reachable, then call the handler twice: both responses must
+  // keep 503 + no-store + Retry-After, so a crawler cannot pin an empty read.
+  const emptyCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sitemap-503-'));
+  const realCwd = process.cwd();
+  try {
+    process.chdir(emptyCwd);
+    const first = await runSitemap(failAllFetch, '/sitemap.xml', {});
+    const second = await runSitemap(failAllFetch, '/sitemap.xml', {});
+
+    for (const [label, response] of [
+      ['first', first],
+      ['second', second],
+    ] as const) {
+      assert(response.status === 503, `${label} 503: keeps responding 503`);
+      assertEquals(
+        response.headers['cache-control'],
+        'no-store',
+        `${label} 503: is never cached`
+      );
+      assertEquals(
+        response.headers['retry-after'],
+        '300',
+        `${label} 503: keeps Retry-After 300`
+      );
+      assertEquals(
+        response.body,
+        'Service Unavailable',
+        `${label} 503: serves no cached body`
+      );
+    }
+  } finally {
+    process.chdir(realCwd);
+    fs.rmSync(emptyCwd, { recursive: true, force: true });
   }
 
   console.warn = realWarn;

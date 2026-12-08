@@ -25,6 +25,22 @@ import {
 const BASE_URL = 'https://www.sotoyfilm.my.id';
 
 /**
+ * Upper bound for the whole live Firestore read (articles plus every film
+ * page). Keeping it below the function platform limit means a stalled read
+ * always unwinds to the degraded snapshot path instead of being killed by the
+ * platform without a body. The per-request timeout stays at 6 s.
+ */
+export const SITEMAP_READ_DEADLINE_MS = 8000;
+
+const FIRESTORE_PAGE_SIZE = 300;
+
+/**
+ * Maximum number of pages fetched at once. Only paginated collections (films)
+ * reach this; articles almost always finish on the first page.
+ */
+const SITEMAP_PAGE_CONCURRENCY = 3;
+
+/**
  * Only fields required to build sitemap URLs and dates. Article bodies,
  * comments, author emails and admin fields are never requested.
  */
@@ -307,68 +323,98 @@ function getSnapshotCsv(): string | null {
   return items.length > 0 ? buildCsv(items) : null;
 }
 
-async function fetchAllCollectionDocs(collectionId: 'articles' | 'films'): Promise<any[]> {
-  const allDocs: any[] = [];
-  const pageSize = 300;
-  let offset = 0;
-  let hasMore = true;
-
-  while (hasMore) {
-    const url = `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${FIRESTORE_API_KEY}`;
-    const res = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId }],
-          select: {
-            fields: SITEMAP_SELECT_FIELDS.map(fieldPath => ({ fieldPath })),
-          },
-          offset,
-          limit: pageSize,
+async function fetchCollectionPage(
+  collectionId: 'articles' | 'films',
+  offset: number,
+  signal?: AbortSignal
+): Promise<any[]> {
+  const url = `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${FIRESTORE_API_KEY}`;
+  const res = await fetchWithTimeout(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId }],
+        select: {
+          fields: SITEMAP_SELECT_FIELDS.map(fieldPath => ({ fieldPath })),
         },
-      }),
-    }, 6000);
+        offset,
+        limit: FIRESTORE_PAGE_SIZE,
+      },
+    }),
+    signal,
+  }, 6000);
 
-    if (!res.ok) {
-      throw new Error(`Firestore REST query failed with status ${res.status}`);
-    }
-
-    const results = await res.json();
-    if (!Array.isArray(results)) {
-      // An OK response without a runQuery result array cannot be trusted as a
-      // complete collection; surface it as a failed fetch so the handler uses
-      // the degraded fallback instead of caching a truncated sitemap.
-      throw new Error('Firestore REST query returned a non-array result');
-    }
-
-    const docs = results
-      .filter((r: any) => r && r.document)
-      .map((r: any) => {
-        const parsed = parseFirestoreFields(r.document);
-        if (r.document.name && !parsed.id) {
-          parsed.id = r.document.name.split('/').pop();
-        }
-        // Firestore REST returns the server-side creation time as document
-        // metadata, not as a field. Keep it only as a last-resort date fallback
-        // for films. Never use updateTime: any write (votes, likes, scores)
-        // bumps it, so it is not a real content-change signal.
-        if (r.document.createTime && !parsed.createTime) {
-          parsed.createTime = r.document.createTime;
-        }
-        return parsed;
-      });
-
-    allDocs.push(...docs);
-
-    if (docs.length < pageSize) {
-      hasMore = false;
-    } else {
-      offset += pageSize;
-    }
+  if (!res.ok) {
+    throw new Error(`Firestore REST query failed with status ${res.status}`);
   }
 
-  return allDocs;
+  const results = await res.json();
+  if (!Array.isArray(results)) {
+    // An OK response without a runQuery result array cannot be trusted as a
+    // complete collection; surface it as a failed fetch so the handler uses
+    // the degraded fallback instead of caching a truncated sitemap.
+    throw new Error('Firestore REST query returned a non-array result');
+  }
+
+  return results
+    .filter((r: any) => r && r.document)
+    .map((r: any) => {
+      const parsed = parseFirestoreFields(r.document);
+      if (r.document.name && !parsed.id) {
+        parsed.id = r.document.name.split('/').pop();
+      }
+      // Firestore REST returns the server-side creation time as document
+      // metadata, not as a field. Keep it only as a last-resort date fallback
+      // for films. Never use updateTime: any write (votes, likes, scores)
+      // bumps it, so it is not a real content-change signal.
+      if (r.document.createTime && !parsed.createTime) {
+        parsed.createTime = r.document.createTime;
+      }
+      return parsed;
+    });
+}
+
+/**
+ * Reads every document in a collection. The first page is fetched alone to
+ * learn whether pagination is needed; the remaining pages are fetched in
+ * offset order with bounded concurrency.
+ *
+ * Pages are appended in offset order, so the returned array is identical to
+ * the previous sequential scan (same documents, same order, same dates). The
+ * query has no orderBy, and Firestore returns documents in a stable
+ * document-id order; the sequential scan already relied on that stability.
+ */
+async function fetchAllCollectionDocs(
+  collectionId: 'articles' | 'films',
+  signal?: AbortSignal
+): Promise<any[]> {
+  const firstPage = await fetchCollectionPage(collectionId, 0, signal);
+  if (firstPage.length < FIRESTORE_PAGE_SIZE) return firstPage;
+
+  const pages: any[][] = [firstPage];
+  let nextOffset = FIRESTORE_PAGE_SIZE;
+
+  while (true) {
+    const offsets = Array.from(
+      { length: SITEMAP_PAGE_CONCURRENCY },
+      (_, index) => nextOffset + index * FIRESTORE_PAGE_SIZE
+    );
+    const batch = await Promise.all(
+      offsets.map(offset => fetchCollectionPage(collectionId, offset, signal))
+    );
+
+    for (const page of batch) {
+      pages.push(page);
+      if (page.length < FIRESTORE_PAGE_SIZE) {
+        // Everything after the first short page is past the end. Stop exactly
+        // where the sequential scan would have stopped.
+        return pages.flat();
+      }
+    }
+
+    nextOffset += SITEMAP_PAGE_CONCURRENCY * FIRESTORE_PAGE_SIZE;
+  }
 }
 
 /**
@@ -454,12 +500,30 @@ async function generateLiveSitemapItems(): Promise<LiveSitemapResult> {
   const staticItems = getStaticItems();
   const items: SitemapItem[] = [...staticItems];
 
-  // Fetch both collections in parallel: the sitemap only needs one round-trip
-  // worth of latency per collection instead of two sequential waits.
-  const [rawArticles, rawFilms] = await Promise.all([
-    fetchAllCollectionDocs('articles'),
-    fetchAllCollectionDocs('films'),
-  ]);
+  // One deadline covers the whole read, including every film page. If it
+  // fires, the request unwinds to sendDegradedResponse (snapshot or 503)
+  // instead of letting the platform kill the function first.
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(
+    () => deadline.abort(),
+    SITEMAP_READ_DEADLINE_MS
+  );
+
+  let rawArticles: any[];
+  let rawFilms: any[];
+  try {
+    // Fetch both collections in parallel: the sitemap only needs one
+    // round-trip worth of latency per collection instead of two sequential
+    // waits. Pages inside each collection are bounded separately.
+    const result = await Promise.all([
+      fetchAllCollectionDocs('articles', deadline.signal),
+      fetchAllCollectionDocs('films', deadline.signal),
+    ]);
+    rawArticles = result[0];
+    rawFilms = result[1];
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
 
   // Articles
   const seenArticleSlugs = new Set<string>();
