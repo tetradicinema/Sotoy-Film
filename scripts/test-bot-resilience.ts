@@ -22,9 +22,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import middleware, { clearBotResilienceCaches } from '../middleware.js';
+import middleware, { clearBotResilienceCaches, forceNextBotRenderError } from '../middleware.js';
 import {
   clearEntityResilienceCaches,
+  clearSeoListsCache,
   fetchEntityDataResult,
 } from '../src/lib/edge/firestoreRest.js';
 import { handleSitemapRequest } from '../api/sitemap.js';
@@ -176,6 +177,22 @@ function filmDoc(slug: string, title: string, extraFields: Record<string, any> =
   };
 }
 
+function articleDoc(slug: string, title: string, extraFields: Record<string, any> = {}) {
+  return {
+    name: `projects/test/databases/(default)/documents/articles/${slug}`,
+    fields: {
+      id: { stringValue: slug },
+      slug: { stringValue: slug },
+      title: { stringValue: title },
+      status: { stringValue: 'published' },
+      category: { stringValue: 'movies' },
+      excerpt: { stringValue: 'Resilience test excerpt.' },
+      content: { stringValue: 'Resilience test article body.' },
+      ...extraFields,
+    },
+  };
+}
+
 async function runSitemapTests(): Promise<void> {
   console.log('\n--- Sitemap degraded-result tests ---\n');
 
@@ -313,6 +330,7 @@ async function runMiddlewareTransientTests(): Promise<void> {
   globalThis.fetch = failAllFetch;
 
   const googleResponse = await middleware(botRequest('/film/no-cache-transient', GOOGLEBOT));
+  const googleBody = await googleResponse.text();
   assert(googleResponse.status === 503, 'Googlebot transient failure: responds 503');
   assertEquals(
     googleResponse.headers.get('retry-after'),
@@ -324,9 +342,15 @@ async function runMiddlewareTransientTests(): Promise<void> {
     'no-store',
     'Googlebot transient failure: sets Cache-Control: no-store'
   );
+  assertEquals(
+    googleResponse.headers.get('x-robots-tag'),
+    'noindex, nofollow',
+    'Googlebot transient failure: 503 is noindex'
+  );
   assert(
-    googleResponse.headers.get('x-robots-tag') === null,
-    'Googlebot transient failure: 503 has no x-robots-tag'
+    !googleBody.includes('<div id="root">') &&
+      !googleBody.includes('<title>Sotoy Film</title>'),
+    'Googlebot transient failure: never serves the SPA shell'
   );
 
   clearBotResilienceCaches();
@@ -353,15 +377,24 @@ async function runMiddlewareTransientTests(): Promise<void> {
     'bingbot transient failure: responds 503 + Retry-After: 120'
   );
 
+  // Social/link-preview crawlers are now fail-closed too: a transient failure
+  // must never hand them the raw SPA shell.
   clearBotResilienceCaches();
   clearEntityResilienceCaches();
   const socialResponse = await middleware(
     botRequest('/film/no-cache-social', TWITTERBOT)
   );
+  const socialBody = await socialResponse.text();
   assert(
-    socialResponse.headers.get('x-middleware-next') === '1' &&
-      (await socialResponse.text()) === '',
-    'social crawler transient failure: keeps the existing pass-through behavior'
+    socialResponse.status === 503 &&
+      socialResponse.headers.get('cache-control') === 'no-store' &&
+      !socialBody.includes('id="root"'),
+    'social crawler transient failure: responds 503 + no-store, never the SPA shell'
+  );
+  assertEquals(
+    socialResponse.headers.get('x-sotoy-prerender'),
+    'error',
+    'social crawler transient failure: marks the response as an error'
   );
 
   globalThis.fetch = realFetch;
@@ -398,10 +431,29 @@ async function runMissingSlugTests(): Promise<void> {
   }) as typeof fetch;
 
   const response = await middleware(botRequest('/film/definitely-missing-slug', GOOGLEBOT));
+  const body = await response.text();
   assert(
-    response.headers.get('x-middleware-next') === '1' &&
-      (await response.text()) === '',
-    'missing slug: still passes through to the SPA (no 404 change)'
+    response.status === 404,
+    'missing slug: returns a real 404 instead of the SPA shell'
+  );
+  assertEquals(
+    response.headers.get('cache-control'),
+    'no-store',
+    'missing slug: 404 is never cached'
+  );
+  assertEquals(
+    response.headers.get('x-robots-tag'),
+    'noindex, follow',
+    'missing slug: 404 is noindex, follow'
+  );
+  assertEquals(
+    response.headers.get('x-sotoy-prerender'),
+    'not-found',
+    'missing slug: marks the response as not-found'
+  );
+  assert(
+    body.includes('noindex'),
+    'missing slug: 404 body carries a noindex meta tag'
   );
   assert(
     calls.includes('query') && calls.includes('direct') && calls.includes('scan'),
@@ -563,6 +615,11 @@ async function runStaleIfErrorTests(): Promise<void> {
     (staleResponse.headers.get('cache-control') || '').includes('s-maxage=60'),
     'stale-if-error: response keeps the existing 60-second HTML cache header'
   );
+  assertEquals(
+    staleResponse.headers.get('x-sotoy-prerender'),
+    'stale',
+    'stale-if-error: marks the response as stale'
+  );
 
   Date.now = realDateNow;
   globalThis.fetch = realFetch;
@@ -601,18 +658,19 @@ async function runDirectGetStatusTests(): Promise<void> {
 
     const slug = `direct-status-${status}-film`;
     const response = await middleware(botRequest(`/film/${slug}`, GOOGLEBOT));
+    const body = await response.text();
 
     assert(
-      response.status === 200 && response.headers.get('x-middleware-next') === '1',
-      `direct GET ${status}: continues to the scan and passes through as not-found`
+      response.status === 503 && response.headers.get('cache-control') === 'no-store',
+      `direct GET ${status}: a non-404 4xx is degraded, so the miss is 503 + no-store`
     );
     assert(
       calls.includes('direct') && calls.includes('scan'),
       `direct GET ${status}: the collection scan still runs`
     );
     assert(
-      response.status !== 503,
-      `direct GET ${status}: is not treated as a transient 503`
+      !body.includes('<div id="root">'),
+      `direct GET ${status}: never falls back to the SPA shell`
     );
   }
 
@@ -787,6 +845,382 @@ async function runStaleNoRenewalTests(): Promise<void> {
   globalThis.fetch = realFetch;
 }
 
+function shellResponse(): Response {
+  return new Response(shellHtml, {
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+  });
+}
+
+interface MatrixRoute {
+  label: string;
+  collection: 'films' | 'articles';
+  pathPrefix: string;
+  makeDoc: (slug: string, title: string) => any;
+}
+
+const MATRIX_ROUTES: MatrixRoute[] = [
+  {
+    label: 'film',
+    collection: 'films',
+    pathPrefix: '/film/',
+    makeDoc: filmDoc,
+  },
+  {
+    label: 'article',
+    collection: 'articles',
+    pathPrefix: '/artikel/',
+    makeDoc: articleDoc,
+  },
+];
+
+const MATRIX_UAS: Array<[string, string]> = [
+  ['googlebot', GOOGLEBOT],
+  ['google-inspectiontool', 'Mozilla/5.0 (compatible; Google-InspectionTool/1.0)'],
+  ['bingbot', 'Mozilla/5.0 (compatible; bingbot/2.0)'],
+  ['twitterbot', TWITTERBOT],
+  ['whatsapp', 'WhatsApp/2.23.20.0'],
+  ['facebookexternalhit', 'facebookexternalhit/1.1'],
+  ['generic-foobot', 'FooBot/1.0'],
+];
+
+interface MatrixMock {
+  targeted: () => Response;
+  listQuery?: () => Response;
+  scanPage?: (url: string) => Response;
+  direct?: (url: string) => Response;
+}
+
+function makeMatrixFetch(mock: MatrixMock): typeof fetch {
+  return (async (input: any, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/index.html')) return shellResponse();
+    if (url.includes(':runQuery')) {
+      let sq: any = null;
+      try {
+        sq = JSON.parse(String(init?.body || '{}')).structuredQuery;
+      } catch {
+        sq = null;
+      }
+      // Only the targeted lookup carries a `where`; list/scan queries don't.
+      if (sq && sq.where) return mock.targeted();
+      return mock.listQuery ? mock.listQuery() : jsonResponse([]);
+    }
+    if (/\/documents\/(?:films|articles)\?/.test(url)) {
+      return mock.scanPage ? mock.scanPage(url) : jsonResponse({ documents: [] });
+    }
+    if (/\/documents\/(?:films|articles)\/[^?]+/.test(url)) {
+      return mock.direct
+        ? mock.direct(url)
+        : jsonResponse({ error: { code: 404 } }, 404);
+    }
+    return jsonResponse({});
+  }) as typeof fetch;
+}
+
+function resetMatrixCaches(): void {
+  clearBotResilienceCaches();
+  clearEntityResilienceCaches();
+  clearSeoListsCache();
+}
+
+/**
+ * Asserts the fail-closed invariants every bot entity response must satisfy:
+ * never a middleware pass-through, always a correct diagnostic header, and a
+ * 200 that actually contains the entity H1 plus a self-canonical.
+ */
+function assertBotPrerenderInvariant(
+  label: string,
+  response: Response,
+  body: string,
+  expectedHeader: 'ok' | 'stale' | 'not-found' | 'error',
+  entity: { title: string; canonicalPath: string }
+): void {
+  assert(
+    response.headers.get('x-middleware-next') === null,
+    `${label}: never carries x-middleware-next`
+  );
+  assertEquals(
+    response.headers.get('x-sotoy-prerender'),
+    expectedHeader,
+    `${label}: x-sotoy-prerender is ${expectedHeader}`
+  );
+
+  if (response.status === 200) {
+    assert(
+      body.includes('<h1>') && body.includes(entity.title),
+      `${label}: 200 contains the entity H1`
+    );
+    assert(
+      body.includes(
+        `<link rel="canonical" href="https://www.sotoyfilm.my.id${entity.canonicalPath}"`
+      ),
+      `${label}: 200 is self-canonical`
+    );
+    assert(
+      (response.headers.get('cache-control') || '').includes('s-maxage=60'),
+      `${label}: 200 keeps the 60-second success cache header`
+    );
+  }
+}
+
+async function runBotFailClosedMatrixTests(): Promise<void> {
+  console.log('\n--- Bot fail-closed UA matrix ---\n');
+
+  for (const route of MATRIX_ROUTES) {
+    for (const [uaLabel, ua] of MATRIX_UAS) {
+      const baseSlug = `matrix-${route.label}-${uaLabel.replace(/[^a-z0-9]+/g, '-')}`;
+      const title = `Matrix ${route.label} ${uaLabel}`;
+      const canonicalPath = `${route.pathPrefix}${baseSlug}`;
+      const entityLabel = `${route.label}/${uaLabel}`;
+
+      // 1. Every upstream fails -> 503, no-store, no shell.
+      {
+        resetMatrixCaches();
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse({}, 503),
+          listQuery: () => jsonResponse({}, 503),
+          scanPage: () => jsonResponse({}, 503),
+          direct: () => jsonResponse({}, 503),
+        });
+        const response = await middleware(
+          botRequest(`${route.pathPrefix}${baseSlug}-fail`, ua)
+        );
+        const body = await response.text();
+        const label = `${entityLabel} all-upstream-fails`;
+        assert(response.status === 503, `${label}: responds 503`);
+        assertEquals(
+          response.headers.get('cache-control'),
+          'no-store',
+          `${label}: uses no-store`
+        );
+        assertEquals(
+          response.headers.get('retry-after'),
+          '120',
+          `${label}: sets Retry-After 120`
+        );
+        assert(
+          !body.includes('<div id="root">'),
+          `${label}: never serves the SPA shell`
+        );
+        assertBotPrerenderInvariant(label, response, body, 'error', {
+          title,
+          canonicalPath,
+        });
+      }
+
+      // 2. Query 403 + partial scan -> uncertain, so 503 (not 404).
+      {
+        resetMatrixCaches();
+        const otherDoc = route.makeDoc(`${baseSlug}-other`, `Other ${title}`);
+        const partialSlug = `${baseSlug}-partial`;
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse({ error: { code: 403 } }, 403),
+          direct: () => jsonResponse({ error: { code: 404 } }, 404),
+          scanPage: (url: string) => {
+            if (url.includes('pageToken=')) {
+              return jsonResponse({ error: { code: 503 } }, 503);
+            }
+            return jsonResponse({ documents: [otherDoc], nextPageToken: 'page-2' });
+          },
+        });
+        const response = await middleware(
+          botRequest(`${route.pathPrefix}${partialSlug}`, ua)
+        );
+        const body = await response.text();
+        const label = `${entityLabel} query-403-partial-scan`;
+        assert(
+          response.status === 503,
+          `${label}: a degraded partial miss is 503, not a false 404`
+        );
+        assertEquals(
+          response.headers.get('cache-control'),
+          'no-store',
+          `${label}: uses no-store`
+        );
+        assert(
+          !body.includes('<div id="root">'),
+          `${label}: never serves the SPA shell`
+        );
+        assertBotPrerenderInvariant(label, response, body, 'error', {
+          title,
+          canonicalPath,
+        });
+      }
+
+      // 3. Complete, healthy empty scan -> real 404, no-store, noindex.
+      {
+        resetMatrixCaches();
+        const emptySlug = `${baseSlug}-empty`;
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse([]),
+          listQuery: () => jsonResponse([]),
+          scanPage: () => jsonResponse({ documents: [] }),
+          direct: () => jsonResponse({ error: { code: 404 } }, 404),
+        });
+        const response = await middleware(
+          botRequest(`${route.pathPrefix}${emptySlug}`, ua)
+        );
+        const body = await response.text();
+        const label = `${entityLabel} complete-empty-scan`;
+        assert(response.status === 404, `${label}: responds 404`);
+        assertEquals(
+          response.headers.get('cache-control'),
+          'no-store',
+          `${label}: 404 uses no-store`
+        );
+        assertEquals(
+          response.headers.get('x-robots-tag'),
+          'noindex, follow',
+          `${label}: 404 is noindex, follow`
+        );
+        assert(
+          !body.includes(title),
+          `${label}: 404 body has no entity content`
+        );
+        assertBotPrerenderInvariant(label, response, body, 'not-found', {
+          title,
+          canonicalPath,
+        });
+      }
+
+      // 4. Healthy lookup -> 200 with entity H1 and self-canonical.
+      {
+        resetMatrixCaches();
+        const healthySlug = `${baseSlug}-healthy`;
+        const doc = route.makeDoc(healthySlug, title);
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse([{ document: doc }]),
+          listQuery: () => jsonResponse([]),
+          scanPage: () => jsonResponse({ documents: [doc] }),
+          direct: () => jsonResponse(doc),
+        });
+        const response = await middleware(
+          botRequest(`${route.pathPrefix}${healthySlug}`, ua)
+        );
+        const body = await response.text();
+        const label = `${entityLabel} healthy`;
+        assert(response.status === 200, `${label}: responds 200`);
+        assertBotPrerenderInvariant(label, response, body, 'ok', {
+          title,
+          canonicalPath: `${route.pathPrefix}${healthySlug}`,
+        });
+      }
+
+      // 5. Forced render exception -> 503, never the shell.
+      {
+        resetMatrixCaches();
+        const errorSlug = `${baseSlug}-render-error`;
+        const doc = route.makeDoc(errorSlug, title);
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse([{ document: doc }]),
+          listQuery: () => jsonResponse([]),
+          scanPage: () => jsonResponse({ documents: [doc] }),
+          direct: () => jsonResponse(doc),
+        });
+        forceNextBotRenderError();
+        const response = await middleware(
+          botRequest(`${route.pathPrefix}${errorSlug}`, ua)
+        );
+        const body = await response.text();
+        const label = `${entityLabel} render-exception`;
+        assert(response.status === 503, `${label}: responds 503`);
+        assertEquals(
+          response.headers.get('cache-control'),
+          'no-store',
+          `${label}: uses no-store`
+        );
+        assert(
+          !body.includes('<div id="root">'),
+          `${label}: never serves the SPA shell`
+        );
+        assertBotPrerenderInvariant(label, response, body, 'error', {
+          title,
+          canonicalPath,
+        });
+      }
+
+      // 6. An uncertain miss must not poison the negative cache: the next
+      // healthy request for the same slug must still resolve.
+      {
+        resetMatrixCaches();
+        const poisonSlug = `${baseSlug}-poison`;
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse({}, 503),
+          listQuery: () => jsonResponse({}, 503),
+          scanPage: () => jsonResponse({}, 503),
+          direct: () => jsonResponse({}, 503),
+        });
+        const failed = await middleware(
+          botRequest(`${route.pathPrefix}${poisonSlug}`, ua)
+        );
+        assert(failed.status === 503, `${entityLabel} no-poison: first read fails 503`);
+
+        const doc = route.makeDoc(poisonSlug, title);
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse([{ document: doc }]),
+          listQuery: () => jsonResponse([]),
+          scanPage: () => jsonResponse({ documents: [doc] }),
+          direct: () => jsonResponse(doc),
+        });
+        const recovered = await middleware(
+          botRequest(`${route.pathPrefix}${poisonSlug}`, ua)
+        );
+        const recoveredBody = await recovered.text();
+        const label = `${entityLabel} no-poisoned-negative-cache`;
+        assert(
+          recovered.status === 200,
+          `${label}: a later healthy lookup still resolves (no poisoned negative cache)`
+        );
+        assertBotPrerenderInvariant(label, recovered, recoveredBody, 'ok', {
+          title,
+          canonicalPath: `${route.pathPrefix}${poisonSlug}`,
+        });
+      }
+
+      // 7. Unpublished article -> 404 with no content leak. Films have no
+      // publish gate, so this scenario is article-specific.
+      if (route.collection === 'articles') {
+        resetMatrixCaches();
+        const draftSlug = `${baseSlug}-draft`;
+        const draftTitle = `Draft leak ${uaLabel}`;
+        const draftDoc = route.makeDoc(draftSlug, draftTitle);
+        draftDoc.fields.status = { stringValue: 'draft' };
+        globalThis.fetch = makeMatrixFetch({
+          targeted: () => jsonResponse([{ document: draftDoc }]),
+          listQuery: () => jsonResponse([]),
+          scanPage: () => jsonResponse({ documents: [draftDoc] }),
+          direct: () => jsonResponse(draftDoc),
+        });
+        const response = await middleware(
+          botRequest(`${route.pathPrefix}${draftSlug}`, ua)
+        );
+        const body = await response.text();
+        const label = `${entityLabel} unpublished`;
+        assert(response.status === 404, `${label}: responds 404`);
+        assertEquals(
+          response.headers.get('cache-control'),
+          'no-store',
+          `${label}: 404 uses no-store`
+        );
+        assert(
+          !body.includes(draftTitle) &&
+            !body.includes('Resilience test excerpt.') &&
+            !body.includes('Resilience test article body.'),
+          `${label}: no draft title, excerpt or body leaks`
+        );
+        assertBotPrerenderInvariant(label, response, body, 'not-found', {
+          title,
+          canonicalPath,
+        });
+      }
+    }
+  }
+
+  globalThis.fetch = realFetch;
+}
+
+
 async function runConcurrentScanTests(): Promise<void> {
   console.log('\n--- Single concurrent scan ---\n');
 
@@ -841,6 +1275,7 @@ async function main(): Promise<void> {
     await runStaleAgeLimitTests();
     await runStaleNoRenewalTests();
     await runConcurrentScanTests();
+    await runBotFailClosedMatrixTests();
   } finally {
     console.warn = realWarn;
     Date.now = realDateNow;

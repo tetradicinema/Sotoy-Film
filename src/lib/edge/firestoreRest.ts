@@ -124,6 +124,8 @@ const COLLECTION_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 interface CachedCollection {
   docs: any[];
   timestamp: number;
+  /** False when the cached snapshot was known to be a partial page set. */
+  complete?: boolean;
 }
 
 const collectionCache: Record<'films' | 'articles', CachedCollection | null> = {
@@ -379,7 +381,9 @@ function cacheCategoryArticles(articles: any[]): CategoryArticleData {
  * fallback so a transient outage does not flip indexable categories to noindex
  * or blank the crawler article list.
  */
-export async function fetchCategoryArticleData(): Promise<CategoryArticleData | null> {
+export async function fetchCategoryArticleData(
+  signal?: AbortSignal
+): Promise<CategoryArticleData | null> {
   const cached = categoryCountsCache;
   const cachedAge = cached ? Date.now() - cached.timestamp : Infinity;
   if (cached && cachedAge < CATEGORY_COUNTS_CACHE_TTL_MS) {
@@ -391,7 +395,7 @@ export async function fetchCategoryArticleData(): Promise<CategoryArticleData | 
       ? { counts: cached.counts, articles: cached.articles }
       : null;
 
-  const docs = await fetchListCollectionDocuments('articles');
+  const docs = await fetchListCollectionDocuments('articles', signal);
   if (docs === null) {
     return stale;
   }
@@ -459,7 +463,8 @@ function getListArticleTime(data: Record<string, any>): number {
  * endpoint is tried once as a compatibility fallback.
  */
 export async function fetchListCollectionDocuments(
-  collection: 'films' | 'articles'
+  collection: 'films' | 'articles',
+  signal?: AbortSignal
 ): Promise<any[] | null> {
   const cached = seoListCache[collection];
   if (cached && Date.now() - cached.timestamp < SEO_LIST_CACHE_TTL_MS) {
@@ -517,6 +522,7 @@ export async function fetchListCollectionDocuments(
                 limit: SEO_LIST_PAGE_SIZE,
               },
             }),
+            signal,
           },
           2500
         );
@@ -573,7 +579,7 @@ export async function fetchListCollectionDocuments(
         try {
           legacyRes = await fetchWithTimeout(
             legacyEndpoint,
-            { headers: { Accept: 'application/json' } },
+            { headers: { Accept: 'application/json' }, signal },
             2500
           );
         } catch {
@@ -642,6 +648,12 @@ interface CollectionFetchResult {
   ok: boolean;
   /** True when the docs came from an expired cache entry served as a fallback. */
   stale?: boolean;
+  /**
+   * True only when every page was read (or the collection was exhausted).
+   * A partial page set may still be used to find a match, but a miss from an
+   * incomplete scan must never be treated as proof that a document is absent.
+   */
+  complete?: boolean;
 }
 
 /**
@@ -662,12 +674,13 @@ const scanCache: Record<'films' | 'articles', CachedScan | null> = {
 const scanInFlight: Partial<Record<'films' | 'articles', Promise<CollectionFetchResult>>> = {};
 
 async function scanCollectionCached(
-  collection: 'films' | 'articles'
+  collection: 'films' | 'articles',
+  signal?: AbortSignal
 ): Promise<CollectionFetchResult> {
   const cached = scanCache[collection];
   const cachedAge = cached ? Date.now() - cached.timestamp : Infinity;
   if (cached && cachedAge < SCAN_CACHE_TTL_MS) {
-    return { docs: cached.docs, ok: true };
+    return { docs: cached.docs, ok: true, complete: true };
   }
 
   // Expired scan data is only a bounded stale-if-error fallback. Beyond the
@@ -683,19 +696,21 @@ async function scanCollectionCached(
 
   const task = (async (): Promise<CollectionFetchResult> => {
     try {
-      const result = await fetchCollectionDocumentsResult(collection);
+      const result = await fetchCollectionDocumentsResult(collection, signal);
       if (result.ok) {
-        // A stale collection read is passed through but never promoted to a
-        // fresh scan entry: that would renew the stale data's freshness.
-        if (!result.stale) {
+        // A stale or partial collection read is passed through but never
+        // promoted to a fresh scan entry: that would renew stale data's
+        // freshness or pin an incomplete snapshot as if it were complete.
+        if (!result.stale && result.complete !== false) {
           scanCache[collection] = { docs: result.docs, timestamp: Date.now() };
         }
         return result;
       }
       if (stale) {
         // Bounded stale-if-error: keep serving the last successful scan rather
-        // than treating a transient outage as a missing slug.
-        return { docs: stale.docs, ok: true, stale: true };
+        // than treating a transient outage as a missing slug. A miss from this
+        // stale snapshot is not proof of absence.
+        return { docs: stale.docs, ok: true, stale: true, complete: false };
       }
       return result;
     } finally {
@@ -715,21 +730,24 @@ async function scanCollectionCached(
  * /documents:runQuery fallback.
  */
 async function fetchCollectionDocumentsResult(
-  collection: 'films' | 'articles'
+  collection: 'films' | 'articles',
+  signal?: AbortSignal
 ): Promise<CollectionFetchResult> {
   const cached = collectionCache[collection];
   const now = Date.now();
   if (cached && now - cached.timestamp < COLLECTION_CACHE_TTL_MS && cached.docs.length > 0) {
-    return { docs: cached.docs, ok: true };
+    return { docs: cached.docs, ok: true, complete: cached.complete !== false };
   }
 
   let succeeded = false;
+  let complete = false;
 
   // Strategy A: Paginated GET .../documents/{collection} with mask.fieldPaths
   try {
     const allDocs: any[] = [];
     let pageToken: string | undefined = undefined;
     let pageCount = 0;
+    let pageFailed = false;
 
     do {
       pageCount++;
@@ -739,19 +757,38 @@ async function fetchCollectionDocumentsResult(
         endpoint += `&pageToken=${encodeURIComponent(pageToken)}`;
       }
 
-      const res = await fetchWithTimeout(endpoint, { headers: { Accept: 'application/json' } }, 2500);
+      let res: Response;
+      try {
+        res = await fetchWithTimeout(endpoint, { headers: { Accept: 'application/json' }, signal }, 2500);
+      } catch {
+        pageFailed = true;
+        break;
+      }
       if (!res.ok) {
-        // If GET endpoint returns non-200, break out to runQuery
+        // If GET endpoint returns non-200, break out to runQuery.
+        pageFailed = true;
         break;
       }
 
-      const data = await res.json();
+      let data: any;
+      try {
+        data = await res.json();
+      } catch {
+        pageFailed = true;
+        break;
+      }
       if (Array.isArray(data.documents)) {
         succeeded = true;
         allDocs.push(...data.documents);
+      } else {
+        pageFailed = true;
       }
       pageToken = data.nextPageToken;
     } while (pageToken && pageCount < 5);
+
+    // Complete only when every page read and the collection was exhausted.
+    // A failed page or a token still pending at the page cap is partial.
+    const strategyAComplete = !pageFailed && !pageToken;
 
     let finalDocs = allDocs;
     if (collection === 'articles') {
@@ -762,8 +799,15 @@ async function fetchCollectionDocumentsResult(
     }
 
     if (finalDocs.length > 0) {
-      collectionCache[collection] = { docs: finalDocs, timestamp: Date.now() };
-      return { docs: finalDocs, ok: true };
+      complete = strategyAComplete;
+      collectionCache[collection] = { docs: finalDocs, timestamp: Date.now(), complete };
+      return { docs: finalDocs, ok: true, complete };
+    }
+
+    // An empty but exhaustively read collection proves there is nothing to
+    // find; remember that so the runQuery fallback cannot turn it uncertain.
+    if (strategyAComplete || (succeeded && !pageFailed && !pageToken)) {
+      complete = true;
     }
   } catch {
     // Proceed to runQuery fallback
@@ -785,6 +829,7 @@ async function fetchCollectionDocumentsResult(
             limit: 300,
           },
         }),
+        signal,
       },
       2500
     );
@@ -809,10 +854,16 @@ async function fetchCollectionDocumentsResult(
         });
       }
 
+      // A runQuery without pagination stops at its limit; hitting the limit
+      // means there may be more documents we did not see.
+      const strategyBComplete = docs.length < 300;
+
       if (docs.length > 0) {
-        collectionCache[collection] = { docs, timestamp: Date.now() };
-        return { docs, ok: true };
+        complete = strategyBComplete;
+        collectionCache[collection] = { docs, timestamp: Date.now(), complete };
+        return { docs, ok: true, complete };
       }
+      if (strategyBComplete) complete = true;
     }
   } catch (err) {
     console.error('[Edge Firestore] Collection fetch error:', err);
@@ -820,11 +871,12 @@ async function fetchCollectionDocumentsResult(
 
   if (cached && cached.docs.length > 0 && now - cached.timestamp <= MAX_STALE_AGE_MS) {
     // Bounded stale-if-error: expired successful data beats an empty result,
-    // but it is never treated as fresh again.
-    return { docs: cached.docs, ok: true, stale: true };
+    // but it is never treated as fresh again and a miss from it is not proof
+    // of absence.
+    return { docs: cached.docs, ok: true, stale: true, complete: false };
   }
 
-  return { docs: [], ok: succeeded };
+  return { docs: [], ok: succeeded, complete: succeeded && complete };
 }
 
 export async function fetchCollectionDocuments(
@@ -902,11 +954,25 @@ function writeCachedEntity(cacheKey: string, data: Record<string, any>): void {
 
 export type EntityLookupStatus = 'ok' | 'not-found' | 'error';
 
+/**
+ * Why a lookup could not reach a definitive answer. Present only when at least
+ * one lookup step was degraded, incomplete or stale; such a result must never
+ * be treated as proof that a document is absent.
+ */
+export type EntityLookupDegradedReason =
+  | 'transient'
+  | 'unexpected-status'
+  | 'unparseable'
+  | 'incomplete'
+  | 'stale';
+
 export interface EntityLookupResult {
   status: EntityLookupStatus;
   data: Record<string, any> | null;
   /** True when data came from an expired cache entry served as a fallback. */
   stale?: boolean;
+  /** Set when a step failed or could not answer definitively. */
+  degradedReason?: EntityLookupDegradedReason;
 }
 
 function buildEntityLookupResult(
@@ -947,7 +1013,8 @@ function buildEntityLookupResult(
  */
 export async function fetchEntityDataResult(
   collection: 'films' | 'articles',
-  slug: string
+  slug: string,
+  signal?: AbortSignal
 ): Promise<EntityLookupResult> {
   const cacheKey = `${collection}:${slug}`;
   const now = Date.now();
@@ -974,16 +1041,24 @@ export async function fetchEntityDataResult(
     negativeCache.delete(cacheKey);
   }
 
-  const serveStaleOrError = (): EntityLookupResult => {
+  // The first degraded step governs the reason surfaced by a miss. A stale
+  // cache entry, if any, still wins because it is usable data.
+  let degradedReason: EntityLookupDegradedReason | null = null;
+  const noteDegraded = (reason: EntityLookupDegradedReason) => {
+    if (!degradedReason) degradedReason = reason;
+  };
+
+  const serveStaleOrError = (reason: EntityLookupDegradedReason): EntityLookupResult => {
+    noteDegraded(reason);
     if (staleEntity) {
-      return { status: 'ok', data: staleEntity.data, stale: true };
+      return { status: 'ok', data: staleEntity.data, stale: true, degradedReason: reason };
     }
-    return { status: 'error', data: null };
+    return { status: 'error', data: null, degradedReason: reason };
   };
 
   // 1. Fast targeted query: runQuery with where slug == X and limit 1 (1 read).
-  // A non-array OK body is treated as empty (and falls through to the direct
-  // GET), matching the old compatibility behavior.
+  // A non-array OK body is treated as unparseable (and falls through to the
+  // direct GET), but it degrades the lookup: we cannot trust it as a miss.
   try {
     const queryRes = await fetchWithTimeout(
       `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${FIRESTORE_API_KEY}`,
@@ -1006,25 +1081,32 @@ export async function fetchEntityDataResult(
             limit: 1,
           },
         }),
+        signal,
       },
       2000
     );
 
     if (!queryRes.ok) {
-      // Only a real outage is transient. A 4xx (bad request, auth, forbidden)
-      // means this step could not answer, so the next lookup step still runs.
+      // Only a real outage is transient. Any other non-OK response means this
+      // step could not answer, so the next lookup step still runs but a miss
+      // from the whole lookup is no longer definitive.
       if (isTransientHttpStatus(queryRes.status)) {
-        return serveStaleOrError();
+        return serveStaleOrError('transient');
       }
+      noteDegraded('unexpected-status');
     } else {
       let queryResults: any = null;
+      let parsedJson = true;
       try {
         queryResults = await queryRes.json();
       } catch {
+        parsedJson = false;
         queryResults = null;
       }
 
-      if (Array.isArray(queryResults)) {
+      if (!parsedJson) {
+        noteDegraded('unparseable');
+      } else if (Array.isArray(queryResults)) {
         const matchedDoc = queryResults.find((r: any) => r && r.document)?.document;
         if (matchedDoc) {
           const parsed = parseFirestoreFields(matchedDoc);
@@ -1041,24 +1123,36 @@ export async function fetchEntityDataResult(
               now
             );
           }
+          // An OK response with a matching document but no usable fields is
+          // suspicious, not a confirmed negative.
+          noteDegraded('unparseable');
         }
+      } else {
+        // OK-but-not-an-array: cannot interpret as a clean empty result.
+        noteDegraded('unparseable');
       }
     }
   } catch (queryErr) {
     console.warn('[Edge Firestore] runQuery targeted search fallback notice:', queryErr);
-    return serveStaleOrError();
+    return serveStaleOrError('transient');
   }
 
   // 2. Direct document GET only after the query returned OK-but-empty.
   try {
     const directRes = await fetchWithTimeout(
       `${FIRESTORE_DOCUMENTS_URL}/${collection}/${encodeURIComponent(slug)}?key=${FIRESTORE_API_KEY}`,
-      { headers: { Accept: 'application/json' } },
+      { headers: { Accept: 'application/json' }, signal },
       1500
     );
     if (directRes.ok) {
-      const doc = await directRes.json();
-      const parsed = parseFirestoreFields(doc);
+      let doc: any = null;
+      let parsedJson = true;
+      try {
+        doc = await directRes.json();
+      } catch {
+        parsedJson = false;
+      }
+      const parsed = parsedJson && doc ? parseFirestoreFields(doc) : null;
       if (parsed && Object.keys(parsed).length > 0) {
         const docId =
           typeof doc?.name === 'string' ? doc.name.split('/').pop() : undefined;
@@ -1070,23 +1164,30 @@ export async function fetchEntityDataResult(
           now
         );
       }
+      // OK but unusable body: cannot be treated as proof of absence.
+      noteDegraded('unparseable');
     } else if (isTransientHttpStatus(directRes.status)) {
       // 5xx, 408 and 429 mean Firestore is unavailable.
-      return serveStaleOrError();
+      return serveStaleOrError('transient');
+    } else if (directRes.status !== 404) {
+      // Any non-404 4xx (400/401/403/...) means this step could not answer.
+      // 404 is the only clean negative for a direct document GET.
+      noteDegraded('unexpected-status');
     }
-    // Any other 4xx (400/401/403/404/...) is a real negative for the direct
-    // GET step; continue to the collection scan instead of failing the lookup.
   } catch {
     // Network / timeout / DNS failures are transient.
-    return serveStaleOrError();
+    return serveStaleOrError('transient');
   }
 
   // 3. Collection scan fallback only when both targeted lookups were empty.
   try {
-    const scan = await scanCollectionCached(collection);
+    const scan = await scanCollectionCached(collection, signal);
     if (!scan.ok) {
-      return serveStaleOrError();
+      return serveStaleOrError('transient');
     }
+    if (scan.stale) noteDegraded('stale');
+    if (scan.complete === false) noteDegraded('incomplete');
+
     for (const doc of scan.docs) {
       const parsed = parseFirestoreFields(doc);
       const docId = doc.name ? doc.name.split('/').pop() : '';
@@ -1111,10 +1212,16 @@ export async function fetchEntityDataResult(
     }
   } catch (err) {
     console.error('[Edge Firestore] Entity lookup error:', err);
-    return serveStaleOrError();
+    return serveStaleOrError('transient');
   }
 
-  // 4. Confirmed missing: keep the existing negative-cache behavior.
+  // 4. A miss is only definitive when every step answered cleanly and the
+  // collection scan was complete and fresh. Anything else is an uncertain
+  // error and must not poison the negative or entity caches.
+  if (degradedReason) {
+    return { status: 'error', data: null, degradedReason };
+  }
+
   negativeCache.set(cacheKey, now + NEGATIVE_CACHE_TTL_MS);
   entityCache.delete(cacheKey);
   return { status: 'not-found', data: null };
@@ -1149,7 +1256,8 @@ export function clearEntityResilienceCaches(): void {
  */
 export async function fetchFullEntityDoc(
   collection: 'films' | 'articles',
-  docId: string
+  docId: string,
+  signal?: AbortSignal
 ): Promise<Record<string, any> | null> {
   const safeDocId = typeof docId === 'string' ? docId.trim() : '';
   if (!safeDocId) return null;
@@ -1157,7 +1265,7 @@ export async function fetchFullEntityDoc(
   try {
     const res = await fetchWithTimeout(
       `${FIRESTORE_DOCUMENTS_URL}/${collection}/${encodeURIComponent(safeDocId)}?key=${FIRESTORE_API_KEY}`,
-      { headers: { Accept: 'application/json' } },
+      { headers: { Accept: 'application/json' }, signal },
       2000
     );
     if (!res.ok) return null;

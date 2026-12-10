@@ -445,6 +445,20 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
     });
   }
 
+  // 0c. Entity lookups use runQuery with a `slug` filter and limit 1. The
+  // per-document fixtures below are served by the follow-up direct GET, so a
+  // clean empty array here models a real miss (instead of the legacy fallback
+  // object, which the middleware now correctly treats as degraded).
+  if (
+    authorQueryBody?.structuredQuery?.where &&
+    /slug/.test(JSON.stringify(authorQueryBody.structuredQuery.where))
+  ) {
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
   // 1. Mock index.html subrequest
   if (urlStr.includes('/index.html')) {
     return new Response(`<!doctype html><html><head><title>Sotoy Film</title></head><body><div id="root"></div></body></html>`, {
@@ -1113,6 +1127,15 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
     });
   }
 
+  // 2z. Any other individual entity document GET is a real 404 (never the
+  // list payload), so a complete lookup can resolve as not-found.
+  if (/\/documents\/(?:films|articles)\/[^?]+/.test(urlStr)) {
+    return new Response(JSON.stringify({ error: { code: 404, message: 'Not found' } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
   // 3. Mock general fallback collection requests (Strategic fallback list)
   if (urlStr.includes('/documents/films')) {
     if (filmListOverride.documents) {
@@ -1505,10 +1528,11 @@ const TEST_CASES: TestCase[] = [
     expectedMetaPatterns: ['rel="canonical"', 'seo-lists'],
   },
   {
-    name: 'Bot on non-existent film slug (Graceful fallback test)',
+    name: 'Bot on non-existent film slug (fail-closed 404, never the SPA shell)',
     userAgent: 'Twitterbot/1.0',
     path: '/film/completely-non-existent-film-slug-xyz-999',
-    expectedBranch: 'HUMAN', // Falls through gracefully with next() instead of throwing 500
+    expectedBranch: 'BOT',
+    expectedStatus: 404,
   },
   {
     name: 'Bot on invalid season number (/film/:slug/season/abc) falls through',
@@ -1523,10 +1547,11 @@ const TEST_CASES: TestCase[] = [
     expectedBranch: 'HUMAN',
   },
   {
-    name: 'Bot on draft article slug (draft -> generic fallback / pass-through)',
+    name: 'Bot on draft article slug (draft -> fail-closed 404)',
     userAgent: 'Googlebot/2.1',
     path: '/artikel/draft-article',
-    expectedBranch: 'HUMAN',
+    expectedBranch: 'BOT',
+    expectedStatus: 404,
   },
   {
     name: 'Bot on published article slug (published -> meta injected)',
@@ -1536,10 +1561,11 @@ const TEST_CASES: TestCase[] = [
     expectedMetaPatterns: ['Published Article Title', 'og:title'],
   },
   {
-    name: 'Bot on scheduled article in the future (future -> generic fallback / pass-through)',
+    name: 'Bot on scheduled article in the future (future -> fail-closed 404)',
     userAgent: 'Googlebot/2.1',
     path: '/artikel/scheduled-future-article',
-    expectedBranch: 'HUMAN',
+    expectedBranch: 'BOT',
+    expectedStatus: 404,
   },
   {
     name: 'Bot on scheduled article in the past (past -> meta injected)',
@@ -2782,10 +2808,17 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     );
 
     const missingResponse = await middleware(botRequest('/film/no-such-film-document'));
+    const missingBody = await missingResponse.text();
     check(
-      'missing film document fails open (passes through to the SPA)',
-      missingResponse.headers.get('x-middleware-next') === '1' &&
-        (await missingResponse.text()) === ''
+      'missing film document fails closed with a real 404',
+      missingResponse.status === 404 &&
+        missingResponse.headers.get('cache-control') === 'no-store' &&
+        missingResponse.headers.get('x-robots-tag') === 'noindex, follow' &&
+        missingResponse.headers.get('x-middleware-next') === null
+    );
+    check(
+      'missing film 404 body does not leak entity content',
+      !missingBody.includes('Breaking Bad') && missingBody.includes('noindex')
     );
   }
 
@@ -3260,13 +3293,21 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     );
   }
 
-  // Unpublished articles fall through
+  // Unpublished articles fail closed with a noindex 404
   {
     const response = await middleware(botRequest('/artikel/draft-article'));
+    const body = await response.text();
 
     check(
-      'unpublished article still falls through',
-      response.headers.get('x-middleware-next') === '1' && (await response.text()) === ''
+      'unpublished article returns a noindex 404',
+      response.status === 404 &&
+        response.headers.get('cache-control') === 'no-store' &&
+        response.headers.get('x-robots-tag') === 'noindex, follow' &&
+        response.headers.get('x-middleware-next') === null
+    );
+    check(
+      'unpublished article body does not leak draft content',
+      !body.includes('Draft Article Title') && !body.includes('Draft excerpt')
     );
   }
 
@@ -5199,10 +5240,19 @@ async function runTests() {
         const actualStatus = response.status;
         const actualLocation = response.headers.get('location');
 
-        if (actualStatus !== testCase.expectedStatus || actualLocation !== testCase.expectedLocation) {
+        const statusMatches = actualStatus === testCase.expectedStatus;
+        const locationMatches =
+          testCase.expectedLocation === undefined ||
+          actualLocation === testCase.expectedLocation;
+
+        if (!statusMatches || !locationMatches) {
           console.error(`❌ ${num} ${testCase.name}`);
           console.error(
-            `   Expected ${testCase.expectedStatus} -> ${testCase.expectedLocation}, got ${actualStatus} -> ${actualLocation}`
+            `   Expected ${testCase.expectedStatus}${
+              testCase.expectedLocation !== undefined
+                ? ` -> ${testCase.expectedLocation}`
+                : ''
+            }, got ${actualStatus}${actualLocation !== null ? ` -> ${actualLocation}` : ''}`
           );
           failedCount++;
           continue;

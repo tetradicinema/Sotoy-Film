@@ -252,10 +252,21 @@ let baseHtmlCache: { html: string; timestamp: number } | null = null;
 export function clearBotResilienceCaches(): void {
   baseHtmlCache = null;
   entityResponseCache.clear();
+  forcedBotRenderError = false;
 }
 
+/**
+ * Test-only seam: makes the next bot entity render throw once, so the outer
+ * catch's fail-closed 503 path can be exercised deterministically.
+ */
+export function forceNextBotRenderError(): void {
+  forcedBotRenderError = true;
+}
+
+let forcedBotRenderError = false;
+
 /** Fetches the SPA shell from origin, falling back to the local template. */
-async function fetchBaseHtml(request: Request): Promise<string> {
+async function fetchBaseHtml(request: Request, signal?: AbortSignal): Promise<string> {
   const cached = baseHtmlCache;
   if (cached && Date.now() - cached.timestamp < BASE_HTML_CACHE_TTL_MS) {
     return cached.html;
@@ -265,7 +276,7 @@ async function fetchBaseHtml(request: Request): Promise<string> {
     const indexUrl = new URL('/index.html', request.url);
     const htmlRes = await fetchWithTimeout(
       indexUrl.toString(),
-      { headers: { 'x-middleware-subrequest': '1' } },
+      { headers: { 'x-middleware-subrequest': '1' }, signal },
       2000
     );
     if (htmlRes.ok) {
@@ -322,7 +333,8 @@ interface ResolvedBotEntity {
  */
 async function resolveBotEntity(
   collection: 'films' | 'articles',
-  slug: string
+  slug: string,
+  signal?: AbortSignal
 ): Promise<ResolvedBotEntity> {
   const cacheKey = `${collection}:${slug}`;
   const cached = entityResponseCache.get(cacheKey) || null;
@@ -338,7 +350,7 @@ async function resolveBotEntity(
     entityResponseCache.delete(cacheKey);
   }
 
-  const result = await fetchEntityDataResult(collection, slug);
+  const result = await fetchEntityDataResult(collection, slug, signal);
 
   if (result.status === 'not-found') {
     entityResponseCache.delete(cacheKey);
@@ -360,7 +372,7 @@ async function resolveBotEntity(
     typeof data.id === 'string' && data.id.trim() ? data.id.trim() : '';
   const docId = requestedDocId || getEntityDocumentId(data);
   if (docId) {
-    const fullDoc = await fetchFullEntityDoc(collection, docId);
+    const fullDoc = await fetchFullEntityDoc(collection, docId, signal);
     if (fullDoc) {
       data = { ...data, ...fullDoc };
     }
@@ -382,14 +394,86 @@ async function resolveBotEntity(
   return { status: 'ok', data };
 }
 
-/** 503 used only for search crawlers when Firestore is transiently unavailable. */
+/** Diagnostic header describing how a bot page was produced. */
+const BOT_PRERENDER_HEADER = 'x-sotoy-prerender';
+/** One shared deadline for a bot entity render, so a slow lookup can't hang. */
+const BOT_PRERENDER_DEADLINE_MS = 8000;
+
+/**
+ * 503 used when a bot entity page cannot be resolved or rendered. The body is
+ * a small standalone noindex page rather than the SPA shell, so a transient
+ * outage is never cached or indexed as the entity page.
+ */
 function serviceUnavailableResponse(): Response {
-  return new Response('Service Unavailable', {
+  const html = [
+    '<!doctype html>',
+    '<html lang="id">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="robots" content="noindex, nofollow">',
+    '<title>Sementara tidak tersedia — Sotoy Film</title>',
+    '</head>',
+    '<body>',
+    '<h1>Sementara tidak tersedia</h1>',
+    '<p>Halaman ini sedang tidak dapat dimuat. Silakan coba beberapa saat lagi.</p>',
+    '</body>',
+    '</html>',
+  ].join('');
+
+  return new Response(html, {
     status: 503,
     headers: {
-      'content-type': 'text/plain; charset=utf-8',
+      'content-type': 'text/html; charset=utf-8',
+      'x-robots-tag': 'noindex, nofollow',
       'retry-after': '120',
       'cache-control': 'no-store',
+      [BOT_PRERENDER_HEADER]: 'error',
+    },
+  });
+}
+
+/**
+ * Real 404 for an unknown or unpublished entity, modeled on
+ * buildCategoryNotFoundResponse: the shell carries noindex meta and status
+ * 404, and the response is never cached.
+ */
+async function buildEntityNotFoundResponse(
+  request: Request,
+  collection: 'films' | 'articles',
+  slug: string,
+  signal?: AbortSignal
+): Promise<Response> {
+  let html = await fetchBaseHtml(request, signal);
+  if (!html) html = FALLBACK_HTML_TEMPLATE;
+
+  const pathSegment = collection === 'films' ? 'film' : 'artikel';
+  const canonicalUrl = `${'https://www.sotoyfilm.my.id'}/${pathSegment}/${encodeURIComponent(slug)}`;
+  const defaultImage = 'https://www.sotoyfilm.my.id/og-default.png';
+  const imageDimensions = resolveOgImageDimensions(defaultImage);
+  const isFilm = collection === 'films';
+
+  const metaHtml = injectMetaTags(html, {
+    title: isFilm ? 'Film tidak ditemukan — Sotoy Film' : 'Artikel tidak ditemukan — Sotoy Film',
+    description: isFilm
+      ? 'Film yang Anda cari tidak tersedia di Sotoy Film.'
+      : 'Artikel yang Anda cari tidak tersedia di Sotoy Film.',
+    image: defaultImage,
+    imageWidth: imageDimensions?.width,
+    imageHeight: imageDimensions?.height,
+    url: canonicalUrl,
+    type: 'website',
+    locale: 'id_ID',
+    robots: 'noindex, follow',
+  });
+
+  return new Response(metaHtml, {
+    status: 404,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'x-robots-tag': 'noindex, follow',
+      'cache-control': 'no-store',
+      [BOT_PRERENDER_HEADER]: 'not-found',
     },
   });
 }
@@ -763,6 +847,8 @@ function truncateDescription(desc: string, maxLength = 200): string {
  * to serve dynamically injected OpenGraph, Twitter, and Search Engine meta tags.
  */
 export default async function middleware(request: Request): Promise<Response> {
+  let botEntityRoute = false;
+  let botDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     if (!request || !request.headers) {
       return safeNext();
@@ -1131,25 +1217,52 @@ export default async function middleware(request: Request): Promise<Response> {
       return safeNext();
     }
 
-    // 2. Resolve the entity through the cached lookup, which distinguishes a
-    // real missing slug (pass through) from a transient Firestore failure.
-    // Search crawlers get 503 + Retry-After on a transient failure with no
-    // usable cache instead of the empty SPA shell; social crawlers keep the
-    // existing pass-through behavior.
-    const resolved = await resolveBotEntity(collection, slug);
-    if (resolved.status === 'error') {
-      if (isSearchCrawlerUserAgent(userAgent)) {
-        return serviceUnavailableResponse();
+    // From here the request is a bot asking for a prerenderable entity page.
+    // It must never pass through to the raw SPA shell: a transient failure,
+    // uncertain miss, or render exception becomes a noindex 503; only a
+    // confirmed missing/unpublished entity becomes a noindex 404.
+    botEntityRoute = true;
+    const deadlineController = new AbortController();
+    const deadlineSignal = deadlineController.signal;
+    botDeadlineTimer = setTimeout(() => deadlineController.abort(), BOT_PRERENDER_DEADLINE_MS);
+    const stopDeadline = () => {
+      if (botDeadlineTimer !== null) {
+        clearTimeout(botDeadlineTimer);
+        botDeadlineTimer = null;
       }
-      return safeNext();
+    };
+
+    // 2. Resolve the entity through the cached lookup, which distinguishes a
+    // real missing slug from a transient Firestore failure or an uncertain
+    // (degraded/incomplete/stale) miss. All bots get the same contract.
+    const resolved = await resolveBotEntity(collection, slug, deadlineSignal);
+    if (deadlineSignal.aborted) {
+      stopDeadline();
+      return serviceUnavailableResponse();
+    }
+    if (resolved.status === 'error') {
+      stopDeadline();
+      return serviceUnavailableResponse();
     }
     if (resolved.status === 'not-found' || !resolved.data) {
-      return safeNext();
+      const notFoundResponse = await buildEntityNotFoundResponse(
+        request,
+        collection,
+        slug,
+        deadlineSignal
+      );
+      stopDeadline();
+      return notFoundResponse;
     }
 
     // The resolver has already merged the full document (when available) and
     // re-checked publication status on the merged result.
     const data = resolved.data;
+
+    if (forcedBotRenderError) {
+      forcedBotRenderError = false;
+      throw new Error('forced bot entity render error');
+    }
 
     // Films are TMDB-derived and noindex by default. Only a film with real
     // editorial evidence (critic ratings or enough community votes) stays
@@ -1171,6 +1284,7 @@ export default async function middleware(request: Request): Promise<Response> {
         slug;
 
       if (documentSlug !== slug) {
+        stopDeadline();
         return new Response(null, {
           status: 301,
           headers: {
@@ -1275,9 +1389,17 @@ export default async function middleware(request: Request): Promise<Response> {
     const articleSchemaDescription = stripHtmlTags(rawDescription).slice(0, 250);
 
     // 4. Fetch the base index.html from origin (5-minute shell cache)
-    let baseHtml = await fetchBaseHtml(request);
+    const baseHtml = await fetchBaseHtml(request, deadlineSignal);
+    if (deadlineSignal.aborted) {
+      stopDeadline();
+      return serviceUnavailableResponse();
+    }
     if (!baseHtml) {
-      baseHtml = FALLBACK_HTML_TEMPLATE;
+      // A failed shell fetch means we cannot produce a trustworthy prerender.
+      // Treat it as a failed render instead of serving the local fallback as a
+      // cacheable 200 entity page.
+      stopDeadline();
+      return serviceUnavailableResponse();
     }
 
     const schemaJson = collection === 'films' ? {
@@ -1367,12 +1489,16 @@ export default async function middleware(request: Request): Promise<Response> {
       // A failed/missing scan omits the section instead of failing the page.
       let alsoRead: ReturnType<typeof selectRelatedArticlePreviews> = [];
       try {
-        const categoryData = await fetchCategoryArticleData();
+        const categoryData = await fetchCategoryArticleData(deadlineSignal);
         alsoRead = selectRelatedArticlePreviews(data, categoryData);
       } catch {
         alsoRead = [];
       }
       bodyHtml = withSiteChrome(buildArticleBodyHtml(data, alsoRead));
+    }
+    if (deadlineSignal.aborted) {
+      stopDeadline();
+      return serviceUnavailableResponse();
     }
     const withRootContent = injectRootContent(metaHtml, bodyHtml);
     // Keep the crawler-visible block above, and also embed the same entity as
@@ -1384,17 +1510,28 @@ export default async function middleware(request: Request): Promise<Response> {
       { ...data, slug }
     );
 
+    stopDeadline();
     return new Response(modifiedHtml, {
       status: 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
         'x-robots-tag': filmRobots ?? 'all',
         'cache-control': 'public, s-maxage=60, stale-while-revalidate=300',
+        [BOT_PRERENDER_HEADER]: resolved.stale ? 'stale' : 'ok',
       },
     });
   } catch (err) {
-    // Fail gracefully: log and pass request through
+    if (botDeadlineTimer !== null) {
+      clearTimeout(botDeadlineTimer);
+      botDeadlineTimer = null;
+    }
     console.error('[Middleware Error]', err);
+    // Once a bot entity route is being prerendered, an exception is a failed
+    // render: answer 503 (never the raw SPA shell) so the URL is not cached or
+    // indexed as a degraded page.
+    if (botEntityRoute) {
+      return serviceUnavailableResponse();
+    }
     return safeNext();
   }
 }
