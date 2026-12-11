@@ -5,6 +5,8 @@
  * vertical budget.
  */
 
+import { isCriticRole } from './filmRatings';
+
 export interface ShareReviewAudienceCounts {
   critic: number;
   community: number;
@@ -182,8 +184,10 @@ export function wrapShareText(
 
 /**
  * Classifies existing rating/review rows into the two public review audiences.
- * Only the requested roles are counted; unknown or legacy roles stay out of
- * both totals so callers can apply their own fallback.
+ * Critic vs citizen uses the same `isCriticRole` helper as the aggregate, so
+ * verified critics and editorial staff are never reported as citizens. Only
+ * known roles are counted; unknown or legacy roles stay out of both totals so
+ * callers can apply their own fallback.
  */
 export function countReviewAudiences(
   reviews: Array<{ userRole?: string | null }> | null | undefined
@@ -192,7 +196,7 @@ export function countReviewAudiences(
 
   for (const review of reviews || []) {
     const role = (review?.userRole || '').toLowerCase().trim();
-    if (role === 'penulis_sotoy' || role === 'admin') {
+    if (isCriticRole(role)) {
       counts.critic += 1;
     } else if (role === 'warga_sotoy') {
       counts.community += 1;

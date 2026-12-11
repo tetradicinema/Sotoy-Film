@@ -23,6 +23,7 @@ import { AdBannerSlot } from '../Common/AdBannerSlot';
 import { formatRelativeTime, formatFullDateTime } from '../../utils/formatRelativeTime';
 import { FilmCardSkeleton } from '../Skeletons';
 import { getRoleLeaderboard, LeaderboardPeriod } from '../../utils/leaderboard';
+import { isCriticRole } from '../../utils/filmRatings';
 import { LeaderboardCard, LeaderboardPeriodTabs } from '../Common/LeaderboardCard';
 import {
   buildFilmDbSections,
@@ -225,8 +226,8 @@ export const FilmDatabasePage: React.FC = () => {
 
   // Filtered popular reviews
   const filteredReviews = ratings.filter(r => {
-    if (reviewsFilterRole === 'critic') return r.userRole === 'si_paling_sotoy';
-    if (reviewsFilterRole === 'warga') return r.userRole === 'warga_sotoy';
+    if (reviewsFilterRole === 'critic') return isCriticRole(r.userRole);
+    if (reviewsFilterRole === 'warga') return !isCriticRole(r.userRole);
     return true;
   });
 

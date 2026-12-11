@@ -58,7 +58,7 @@ import { FilmRelatedSection } from '../Film/FilmRelatedSection';
 import { fetchFullTmdbCredits } from '../../utils/tmdbHelper';
 import { tmdbMediaType, isPlaceholderWhereToWatch } from '../../utils/tmdbSync';
 import { countReviewAudiences } from '../../utils/shareCardText';
-import { resolveFilmDisplayScore } from '../../utils/filmRatings';
+import { isCriticRole, resolveFilmDisplayScore } from '../../utils/filmRatings';
 import { resolveAuthor, UNAVAILABLE_AUTHOR } from '../../utils/resolveAuthor';
 
 const RelatedArticleAuthorBadge: React.FC<{ authorId?: string; defaultAuthor?: any }> = ({ authorId, defaultAuthor }) => {
@@ -255,8 +255,8 @@ export const FilmDetailPage: React.FC = () => {
     });
   }, [filmReviews, usersById]);
 
-  const criticsReviews = resolvedFilmReviews.filter(r => r.userRole === 'si_paling_sotoy');
-  const communityReviews = resolvedFilmReviews.filter(r => r.userRole !== 'si_paling_sotoy');
+  const criticsReviews = resolvedFilmReviews.filter(r => isCriticRole(r.userRole));
+  const communityReviews = resolvedFilmReviews.filter(r => !isCriticRole(r.userRole));
   const displayedReviews =
     reviewFilter === 'critics'
       ? criticsReviews

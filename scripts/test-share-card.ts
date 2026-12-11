@@ -168,8 +168,8 @@ const runTests = () => {
       { userRole: 'si_paling_sotoy' },
       { userRole: undefined },
     ]),
-    { critic: 2, community: 2 },
-    'audiences: counts only the requested roles'
+    { critic: 3, community: 2 },
+    'audiences: critic, writer and admin count as critics; unknown roles stay out'
   );
   assertEquals(
     countReviewAudiences(null),

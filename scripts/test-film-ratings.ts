@@ -2,6 +2,7 @@ import {
   normalizeRatingScore,
   normalizeBaseScore,
   computeFilmAggregate,
+  isCriticRole,
   resolveFilmDisplayScore,
   type RatingScoreInput,
   type FilmRatingAggregate,
@@ -145,8 +146,20 @@ const runTests = () => {
   );
 
   // ---------------------------------------------------------------------------
-  // computeFilmAggregate: missing / non-critic roles count as community
+  // computeFilmAggregate: citizen / missing roles count as community
   // ---------------------------------------------------------------------------
+  assert(
+    isCriticRole('si_paling_sotoy') &&
+      isCriticRole('penulis_sotoy') &&
+      isCriticRole('admin'),
+    'isCriticRole: critic, writer and admin roles count as critics'
+  );
+  assert(
+    !isCriticRole('warga_sotoy') &&
+      !isCriticRole(undefined) &&
+      !isCriticRole(null),
+    'isCriticRole: citizen and missing roles do not count as critics'
+  );
   assertEquals(
     computeFilmAggregate([rating(8), rating(6)]),
     agg(7, 2, 0, 0),
@@ -154,8 +167,22 @@ const runTests = () => {
   );
   assertEquals(
     computeFilmAggregate([rating(8, { userRole: 'admin' }), rating(9, { userRole: 'penulis_sotoy' })]),
-    agg(8.5, 2, 0, 0),
-    'aggregate: admin and penulis_sotoy count as community (not critics)'
+    agg(0, 0, 8.5, 2),
+    'aggregate: admin and penulis_sotoy count as critics'
+  );
+  assertEquals(
+    computeFilmAggregate([
+      rating(8, { userRole: 'si_paling_sotoy' }),
+      rating(9, { userRole: 'admin' }),
+      rating(7, { userRole: 'penulis_sotoy' }),
+    ]),
+    agg(0, 0, 8, 3),
+    'aggregate: si_paling_sotoy + admin + penulis_sotoy -> criticVotes 3'
+  );
+  assertEquals(
+    computeFilmAggregate([rating(8, { userRole: 'warga_sotoy' }), rating(6, { userRole: 'warga_sotoy' })]),
+    agg(7, 2, 0, 0),
+    'aggregate: warga_sotoy counts as community'
   );
   assertEquals(
     computeFilmAggregate([{ ...rating(8), userRole: null }, { ...rating(9), userRole: 42 }] as RatingScoreInput[]),
@@ -382,8 +409,8 @@ const runTests = () => {
       ...computeFilmAggregate([rating(8.5, { userRole: 'admin' })]),
       scoreScale: 10,
     }),
-    display(8.5, null, 8.5, 0, 1),
-    'display: admin ratings are community, not critic'
+    display(8.5, 8.5, null, 1, 0),
+    'display: admin ratings are critics'
   );
   assertEquals(
     resolveFilmDisplayScore({ skorSotoy: 4, totalVotes: 1, criticsSkorSotoy: 4.5, criticVotes: 1, scoreScale: 5 }),

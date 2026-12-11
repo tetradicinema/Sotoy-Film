@@ -12,10 +12,11 @@
  *   `si_paling_sotoy`); `totalVotes` = their count. With no community ratings
  *   it falls back to the stored base value `baseSkorSotoy` (default 0) and
  *   `totalVotes` 0.
- * - `criticsSkorSotoy` = mean of CRITIC ratings (`userRole ===
- *   'si_paling_sotoy'`). With no critic ratings it falls back to the stored
- *   base value `baseCriticsSkorSotoy` (default 0), so a curator/TMDB starting
- *   value is never replaced by a fabricated 0.
+ * - `criticsSkorSotoy` = mean of CRITIC ratings (`isCriticRole(userRole)`:
+ *   the verified critic plus the editorial staff roles `penulis_sotoy` and
+ *   `admin`). With no critic ratings it falls back to the stored base value
+ *   `baseCriticsSkorSotoy` (default 0), so a curator/TMDB starting value is
+ *   never replaced by a fabricated 0.
  *
  * This module intentionally has no imports so it can be unit tested in Node
  * (same pattern as src/utils/mediaRatings.ts).
@@ -27,12 +28,25 @@ export interface RatingScoreInput {
   score?: unknown;
   /** `undefined` marks a legacy document stored on the 1-5 scale. */
   scoreScale?: unknown;
-  /** Author role snapshot; only `si_paling_sotoy` counts as a critic. */
+  /** Author role snapshot; `isCriticRole(userRole)` decides the score side. */
   userRole?: unknown;
 }
 
-/** The one role whose ratings feed `criticsSkorSotoy`. */
-export const CRITIC_ROLE = 'si_paling_sotoy';
+/**
+ * Roles whose ratings feed `criticsSkorSotoy`: the verified critic plus the
+ * editorial staff. Everyone else (including `warga_sotoy` and legacy docs
+ * without a role) counts as community.
+ */
+export const CRITIC_ROLES = [
+  'si_paling_sotoy',
+  'penulis_sotoy',
+  'admin',
+] as const;
+
+/** True when a rating author's role snapshot counts as a critic review. */
+export const isCriticRole = (role: unknown): boolean =>
+  typeof role === 'string' &&
+  (CRITIC_ROLES as readonly string[]).includes(role);
 
 export interface FilmAggregateBases {
   baseSkorSotoy?: number;
@@ -89,9 +103,9 @@ export const normalizeBaseScore = (value: unknown): number => {
 /**
  * Splits rating documents into community and critic scores.
  *
- * - `userRole === 'si_paling_sotoy'` counts as a critic review; everything
- *   else (including `warga_sotoy`, `penulis_sotoy`, `admin`, and legacy docs
- *   with a missing role) counts as community.
+ * - `isCriticRole(userRole)` counts as a critic review (`si_paling_sotoy`,
+ *   `penulis_sotoy`, `admin`); everything else (including `warga_sotoy` and
+ *   legacy docs with a missing role) counts as community.
  * - Every valid score counts; duplicate docs from the same user all count.
  * - Invalid scores are ignored and do not count as votes.
  */
@@ -123,7 +137,7 @@ export const computeFilmAggregate = (
     if (
       rating &&
       typeof rating === 'object' &&
-      (rating as { userRole?: unknown }).userRole === CRITIC_ROLE
+      isCriticRole((rating as { userRole?: unknown }).userRole)
     ) {
       criticSum += score;
       criticCount += 1;
