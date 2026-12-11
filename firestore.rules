@@ -334,10 +334,14 @@ service cloud.firestore {
 
     function isValidFilmAggregateDelta() {
       let prevVotes = ('totalVotes' in existing()) ? existing().totalVotes : 0;
-      return incoming().diff(existing()).affectedKeys().hasOnly(['skorSotoy', 'totalVotes', 'scoreScale', 'criticsSkorSotoy', 'baseSkorSotoy', 'baseCriticsSkorSotoy']) &&
+      let prevCriticVotes = ('criticVotes' in existing()) ? existing().criticVotes : 0;
+      return incoming().diff(existing()).affectedKeys().hasOnly(['skorSotoy', 'totalVotes', 'scoreScale', 'criticsSkorSotoy', 'criticVotes', 'baseSkorSotoy', 'baseCriticsSkorSotoy']) &&
              incoming().totalVotes is int &&
              incoming().totalVotes >= 0 &&
              incoming().totalVotes <= prevVotes + 1 &&
+             incoming().criticVotes is int &&
+             incoming().criticVotes >= 0 &&
+             incoming().criticVotes <= prevCriticVotes + 1 &&
              (incoming().skorSotoy is number || incoming().skorSotoy is int) &&
              incoming().skorSotoy >= 0 && incoming().skorSotoy <= 10 &&
              incoming().scoreScale == 10 &&
