@@ -1002,6 +1002,9 @@ export const STATIC_ROUTE_METADATA_CONFIG: Record<
     title: 'Panduan Sistem Skor & Leaderboard',
     description: 'Pelajari mekanisme penilaian review, bobot suara suka, dan cara menjadi jawara di leaderboard Sotoy Film.',
     type: 'website',
+    // Utility page, not editorial content. Mirrors /panduan so the meta tag
+    // and X-Robots-Tag stay in sync with its exclusion from the sitemap.
+    noindex: true,
   },
   '/panduan': {
     title: 'Panduan & FAQ Sotoy Film',

@@ -22,6 +22,7 @@ import { Article, MainCategory, SubCategory, UserRole } from '../../types';
 import { RoleBadge } from '../Common/RoleBadge';
 import { RichTextEditor } from './RichTextEditor';
 import { normalizeArticleCategory } from '../../utils/articleCategory';
+import { normalizeSlugInput } from '../../utils/slugify';
 
 const SUBCATEGORIES_BY_CAT: Record<MainCategory, { value: SubCategory; label: string }[]> = {
   movies: [
@@ -249,7 +250,11 @@ export const CMSArticleTable: React.FC<CMSArticleTableProps> = ({ mode = 'auto' 
       showToast('Judul artikel tidak boleh kosong!');
       return;
     }
-    const cleanSlug = quickForm.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    // Only normalize when the slug field was actually edited. Saving other
+    // fields must never rewrite an already-stored slug.
+    const originalSlug = articles.find(a => a.id === id)?.slug;
+    const slugWasEdited = typeof originalSlug === 'string' && quickForm.slug !== originalSlug;
+    const cleanSlug = slugWasEdited ? normalizeSlugInput(quickForm.slug) : quickForm.slug;
     const parsedTags = quickForm.tags.split(',').map(t => t.trim()).filter(Boolean);
 
     const foundAuthor = availableAuthors.find(a => a.id === quickForm.authorId) || {

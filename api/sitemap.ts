@@ -144,14 +144,13 @@ function staticItem(
   };
 }
 
-function getStaticItems(): SitemapItem[] {
+export function getStaticItems(): SitemapItem[] {
   // Category hubs/sub-pages are appended after the article scan so they can be
   // filtered by real published counts and use the newest article date.
   return [
     staticItem('/', 'Sotoy Film - Beranda', 'daily', '1.0'),
     staticItem('/rekomendasi-film', 'Rekomendasi Film', 'weekly', '0.8'),
     staticItem('/komunitas', 'Komunitas', 'daily', '0.8'),
-    staticItem('/panduan-leaderboard', 'Panduan Leaderboard', 'monthly', '0.6'),
     staticItem('/tentang-kami', 'Tentang Kami', 'monthly', '0.5'),
     staticItem('/pedoman-redaksi', 'Pedoman Redaksi', 'monthly', '0.5'),
     staticItem('/kebijakan-privasi', 'Kebijakan Privasi', 'monthly', '0.5'),

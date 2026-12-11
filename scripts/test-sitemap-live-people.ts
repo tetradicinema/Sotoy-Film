@@ -139,11 +139,12 @@ const expectedContentLocs = [
 ];
 
 /**
- * 11 base static routes (no /film-database, no /people, no /panduan), plus the
- * only indexable category hub: movies has 3 published articles. Every other
- * hub has 0, and movies/reviews has 1 < 3, so they stay out.
+ * 10 base static routes (no /film-database, no /people, no /panduan, no
+ * /panduan-leaderboard), plus the only indexable category hub: movies has 3
+ * published articles. Every other hub has 0, and movies/reviews has 1 < 3, so
+ * they stay out.
  */
-const STATIC_COUNT = 11;
+const STATIC_COUNT = 10;
 const EXPECTED_CATEGORY_COUNT = 1;
 const EXPECTED_COUNT =
   STATIC_COUNT + EXPECTED_CATEGORY_COUNT + expectedContentLocs.length; // 17
@@ -406,6 +407,10 @@ const runTests = async () => {
   assert(
     !successLocs.includes(`${BASE_URL}/panduan`),
     'success: excludes the noindex /panduan page'
+  );
+  assert(
+    !successLocs.includes(`${BASE_URL}/panduan-leaderboard`),
+    'success: excludes the noindex /panduan-leaderboard page'
   );
   assert(
     successLocs.includes(`${BASE_URL}/kategori/movies`),

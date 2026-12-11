@@ -35,6 +35,7 @@ import { RoleBadge } from '../Common/RoleBadge';
 
 import { DEFAULT_FALLBACK_AUTHOR } from '../../data/mockData';
 import { normalizeArticleCategory } from '../../utils/articleCategory';
+import { normalizeSlugInput } from '../../utils/slugify';
 export const TARGET_MIGRATION_AUTHOR = DEFAULT_FALLBACK_AUTHOR;
 
 const SUBCATEGORIES_BY_CAT: Record<MainCategory, { value: SubCategory; label: string }[]> = {
@@ -319,7 +320,11 @@ export const AdminCMSArticles: React.FC = () => {
       showToast('Judul artikel tidak boleh kosong!', 'error');
       return;
     }
-    const cleanSlug = quickForm.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    // Only normalize when the slug field was actually edited. Saving other
+    // fields must never rewrite an already-stored slug.
+    const originalSlug = articles.find(a => a.id === id)?.slug;
+    const slugWasEdited = typeof originalSlug === 'string' && quickForm.slug !== originalSlug;
+    const cleanSlug = slugWasEdited ? normalizeSlugInput(quickForm.slug) : quickForm.slug;
     const parsedTags = quickForm.tags.split(',').map(t => t.trim()).filter(Boolean);
 
     // Selected author object

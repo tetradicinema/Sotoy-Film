@@ -61,6 +61,7 @@ import {
   optimizeImageForWeb,
 } from '../../utils/imageOptimize';
 import { findSlugConflict, makeUniqueSlug } from '../../utils/articleSlug';
+import { normalizeSlugInput, sanitizeSlugTyping } from '../../utils/slugify';
 
 interface CoEditor {
   userId: string;
@@ -94,6 +95,10 @@ export const WriteArticlePage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [customSlug, setCustomSlug] = useState('');
   const [isSlugManuallyEdited, setIsSlugManuallyEdited] = useState(false);
+  // True only when the slug field was edited in this editor session. Loading
+  // an article sets `isSlugManuallyEdited` for auto-sync purposes, but a
+  // loaded (possibly legacy, dash-prefixed) slug must not be rewritten on save.
+  const slugTouchedRef = useRef(false);
   const [category, setCategory] = useState<MainCategory>('movies');
   const [subCategory, setSubCategory] = useState<SubCategory>('news');
   const [excerpt, setExcerpt] = useState('');
@@ -220,12 +225,22 @@ export const WriteArticlePage: React.FC = () => {
 
   const handleCustomSlugChange = (rawSlug: string) => {
     setIsSlugManuallyEdited(true);
-    const cleaned = rawSlug.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-');
-    setCustomSlug(cleaned);
+    slugTouchedRef.current = true;
+    // Lenient while typing: trimming on every keystroke would delete a
+    // trailing hyphen before the user can type the next word.
+    setCustomSlug(sanitizeSlugTyping(rawSlug));
+  };
+
+  const handleCustomSlugBlur = () => {
+    // Only the slug the user actually edited is tightened. Clicking through an
+    // existing article's field must not rewrite its stored slug.
+    if (!slugTouchedRef.current) return;
+    setCustomSlug(prev => normalizeSlugInput(prev));
   };
 
   const handleResetSlugFromTitle = () => {
     setIsSlugManuallyEdited(false);
+    slugTouchedRef.current = false;
     const generated = slugify(title);
     setCustomSlug(generated);
     showToast('Slug disinkronkan ulang dengan judul artikel.');
@@ -315,10 +330,15 @@ export const WriteArticlePage: React.FC = () => {
     articlesRef.current = articles;
   }, [articles]);
 
-  const slugConflict = useMemo(
-    () => findSlugConflict(customSlug, articles, editingId),
-    [articles, customSlug, editingId]
-  );
+  const slugConflict = useMemo(() => {
+    // An untouched loaded slug is checked exactly as stored; only a slug the
+    // user edited is checked in its normalized (save-ready) form.
+    const slugForConflict =
+      isSlugManuallyEdited && slugTouchedRef.current
+        ? normalizeSlugInput(customSlug)
+        : customSlug;
+    return findSlugConflict(slugForConflict, articles, editingId);
+  }, [articles, customSlug, editingId, isSlugManuallyEdited]);
 
   const creatingDraftPromiseRef = useRef<Promise<string | null> | null>(null);
   const lastSavedHashRef = useRef<string>('');
@@ -430,6 +450,7 @@ export const WriteArticlePage: React.FC = () => {
         setEditingId(found.id);
         editingIdRef.current = found.id;
         setTitle(found.title || '');
+        slugTouchedRef.current = false;
         if (found.slug) {
           setCustomSlug(found.slug);
           setIsSlugManuallyEdited(true);
@@ -516,6 +537,7 @@ export const WriteArticlePage: React.FC = () => {
         setTitle('');
         setCustomSlug('');
         setIsSlugManuallyEdited(false);
+        slugTouchedRef.current = false;
         setContent('');
         setContentFormat('tiptap');
         setContentJson('');
@@ -536,6 +558,7 @@ export const WriteArticlePage: React.FC = () => {
   const handleRestoreBackup = () => {
     if (!autosaveBackupData) return;
     setTitle(autosaveBackupData.title || '');
+    slugTouchedRef.current = false;
     if (autosaveBackupData.slug) {
       setCustomSlug(autosaveBackupData.slug);
       setIsSlugManuallyEdited(true);
@@ -588,11 +611,15 @@ export const WriteArticlePage: React.FC = () => {
           return null;
         }
         const newId = `art-draft-${currentUser.id}-${Date.now()}`;
+        // Only a slug edited in this session is tightened; a loaded stored
+        // slug keeps its exact value when the field was not touched.
         let finalSlug = form.isSlugManuallyEdited && form.customSlug.trim()
-          ? form.customSlug.trim()
+          ? slugTouchedRef.current
+            ? normalizeSlugInput(form.customSlug)
+            : form.customSlug.trim()
           : slugify(form.title) || `draft-${newId}`;
         if (!form.isSlugManuallyEdited) {
-          const uniqueSlug = makeUniqueSlug(finalSlug, articlesRef.current, editingIdRef.current);
+          const uniqueSlug = makeUniqueSlug(normalizeSlugInput(finalSlug), articlesRef.current, editingIdRef.current);
           if (uniqueSlug !== finalSlug) {
             finalSlug = uniqueSlug;
             setCustomSlug(uniqueSlug);
@@ -725,11 +752,13 @@ export const WriteArticlePage: React.FC = () => {
       }
 
       const finalSlugBase = form.isSlugManuallyEdited && form.customSlug.trim()
-        ? form.customSlug.trim()
+        ? slugTouchedRef.current
+          ? normalizeSlugInput(form.customSlug)
+          : form.customSlug.trim()
         : slugify(form.title) || (targetId ? `draft-${targetId}` : `draft-${Date.now()}`);
       let finalSlug = finalSlugBase;
       if (!isPublishedOrScheduled && !form.isSlugManuallyEdited) {
-        const uniqueSlug = makeUniqueSlug(finalSlugBase, articlesRef.current, targetId);
+        const uniqueSlug = makeUniqueSlug(normalizeSlugInput(finalSlugBase), articlesRef.current, targetId);
         if (uniqueSlug !== finalSlugBase) {
           finalSlug = uniqueSlug;
           setCustomSlug(uniqueSlug);
@@ -1191,6 +1220,7 @@ export const WriteArticlePage: React.FC = () => {
     setTitle('');
     setCustomSlug('');
     setIsSlugManuallyEdited(false);
+    slugTouchedRef.current = false;
     setExcerpt('');
     setContent('');
     setContentFormat('tiptap');
@@ -1284,6 +1314,11 @@ export const WriteArticlePage: React.FC = () => {
       .filter(Boolean);
 
     let finalSlug = customSlug.trim() || slugify(title) || `artikel-${Date.now()}`;
+    // The normalized form is what conflicts are checked against and what is
+    // persisted, but only when the user edited the slug field.
+    if (slugTouchedRef.current) {
+      finalSlug = normalizeSlugInput(finalSlug);
+    }
 
     if (targetStatus === 'published' || targetStatus === 'scheduled') {
       let conflict = findSlugConflict(finalSlug, articles, editingIdRef.current);
@@ -1301,7 +1336,7 @@ export const WriteArticlePage: React.FC = () => {
       !isSlugManuallyEdited &&
       findSlugConflict(finalSlug, articles, editingIdRef.current)
     ) {
-      finalSlug = makeUniqueSlug(finalSlug, articles, editingIdRef.current);
+      finalSlug = makeUniqueSlug(normalizeSlugInput(finalSlug), articles, editingIdRef.current);
       setCustomSlug(finalSlug);
     }
 
@@ -1699,6 +1734,7 @@ export const WriteArticlePage: React.FC = () => {
                     type="text"
                     value={customSlug}
                     onChange={e => handleCustomSlugChange(e.target.value)}
+                    onBlur={handleCustomSlugBlur}
                     placeholder="custom-slug-artikel"
                     className="flex-1 bg-transparent px-3 py-2.5 text-white font-mono text-xs placeholder-slate-500 focus:outline-none"
                   />
@@ -2971,6 +3007,7 @@ export const WriteArticlePage: React.FC = () => {
                     setTitle('');
                     setCustomSlug('');
                     setIsSlugManuallyEdited(false);
+                    slugTouchedRef.current = false;
                     setExcerpt('');
                     setContent('');
                     setSelectedFilmIds([]);

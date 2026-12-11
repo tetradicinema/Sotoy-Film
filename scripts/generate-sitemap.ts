@@ -193,7 +193,6 @@ async function run() {
     staticEntry('/', 'daily', '1.0'),
     staticEntry('/rekomendasi-film', 'weekly', '0.8'),
     staticEntry('/komunitas', 'daily', '0.8'),
-    staticEntry('/panduan-leaderboard', 'monthly', '0.6'),
     staticEntry('/tentang-kami', 'monthly', '0.5'),
     staticEntry('/pedoman-redaksi', 'monthly', '0.5'),
     staticEntry('/kebijakan-privasi', 'monthly', '0.5'),

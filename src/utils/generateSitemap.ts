@@ -60,7 +60,6 @@ export async function generateSitemapXml(db: Firestore): Promise<string> {
     staticUrl('/', 'daily', '1.0'),
     staticUrl('/rekomendasi-film', 'weekly', '0.8'),
     staticUrl('/komunitas', 'daily', '0.8'),
-    staticUrl('/panduan-leaderboard', 'monthly', '0.6'),
     staticUrl('/tentang-kami', 'monthly', '0.5'),
     staticUrl('/kebijakan-privasi', 'monthly', '0.5'),
     staticUrl('/syarat-ketentuan', 'monthly', '0.5'),

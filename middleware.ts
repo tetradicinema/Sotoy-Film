@@ -59,6 +59,8 @@ import { resolveAggregateRating } from './src/utils/aggregateRating.js';
 import { pickArticleIsoDate } from './src/lib/edge/isoDate.js';
 import {
   generateAboutPageSchema,
+  generateOrganizationSchema,
+  generateWebSiteSchema,
   stripHtmlTags,
   PUBLISHER_LOGO_HEIGHT,
   PUBLISHER_LOGO_URL,
@@ -659,9 +661,14 @@ async function buildStaticRouteResponse(
     robots,
     schemaJson: isAboutPage
       ? generateAboutPageSchema(AUTHOR_PROFILE_BASE_URL)
-      : categoryContent && categoryCanonicalUrl
-        ? buildCategoryBreadcrumbSchema(categoryContent, categoryCanonicalUrl)
-        : undefined,
+      : cleanPath === '/'
+        ? [
+            generateWebSiteSchema(AUTHOR_PROFILE_BASE_URL),
+            generateOrganizationSchema(AUTHOR_PROFILE_BASE_URL),
+          ]
+        : categoryContent && categoryCanonicalUrl
+          ? buildCategoryBreadcrumbSchema(categoryContent, categoryCanonicalUrl)
+          : undefined,
   });
 
   // One failed fetch still injects the other; both failing leaves the page

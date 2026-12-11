@@ -60,7 +60,7 @@ const PublicFigureImageView: React.FC<NodeViewProps> = ({ node }) => {
       <figure className="rounded-2xl overflow-hidden border border-slate-800 bg-neutral-950/80">
         <img
           src={src || ''}
-          alt={alt || ''}
+          alt={alt || caption || 'Ilustrasi artikel'}
           width={width || undefined}
           height={height || undefined}
           className="w-full h-auto max-h-[560px] object-contain bg-black"

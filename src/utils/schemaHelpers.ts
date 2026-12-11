@@ -398,7 +398,11 @@ export function generateItemListSchema(
 }
 
 /**
- * Generates WebSite Schema with Sitelinks Searchbox
+ * Generates WebSite Schema.
+ *
+ * No Sitelinks Searchbox (SearchAction) is emitted because `/search` is
+ * `noindex, follow`; advertising a search endpoint crawlers must not index is
+ * contradictory. Dropping it here keeps the client and bot outputs identical.
  */
 export function generateWebSiteSchema(siteUrl = DEFAULT_BASE_URL) {
   const cleanUrl = resolveAbsoluteUrl(siteUrl);
@@ -410,14 +414,6 @@ export function generateWebSiteSchema(siteUrl = DEFAULT_BASE_URL) {
     url: cleanUrl,
     description:
       'Platform komunitas & media pop-culture film, series, animation, cinema gear, dan film studies dengan ulasan Skor Sotoy dan diskusi buzz.',
-    potentialAction: {
-      '@type': 'SearchAction',
-      target: {
-        '@type': 'EntryPoint',
-        urlTemplate: `${cleanUrl}/search?q={search_term_string}`,
-      },
-      'query-input': 'required name=search_term_string',
-    },
   };
 }
 

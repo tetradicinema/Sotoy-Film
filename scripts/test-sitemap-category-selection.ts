@@ -18,6 +18,7 @@
 
 import { selectIndexableCategories } from '../src/utils/categoryIndexing';
 import { CATEGORY_SLUGS } from '../src/content/categoryPages';
+import { getStaticItems } from '../api/sitemap.js';
 
 let passed = 0;
 let failed = 0;
@@ -151,6 +152,17 @@ const run = () => {
     JSON.stringify(flatten(failOpen)) ===
       JSON.stringify([...allHubs, ...allSubs]),
     'fail-open keeps every hub and sub when counts are unavailable'
+  );
+
+  // The live sitemap must never advertise the noindex utility pages.
+  const staticLinks = getStaticItems().map(item => item.link);
+  assert(
+    !staticLinks.some(link => link.endsWith('/panduan')),
+    'sitemap static routes exclude /panduan'
+  );
+  assert(
+    !staticLinks.some(link => link.endsWith('/panduan-leaderboard')),
+    'sitemap static routes exclude /panduan-leaderboard'
   );
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

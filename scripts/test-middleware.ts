@@ -23,7 +23,12 @@ import {
   resolveOgImageDimensions,
 } from '../src/utils/seoMetadata.js';
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
-import { createArticleSchemaFromArticle } from '../src/utils/schemaHelpers.js';
+import {
+  createArticleSchemaFromArticle,
+  generateOrganizationSchema,
+  generateWebSiteSchema,
+} from '../src/utils/schemaHelpers.js';
+import { normalizeSlugInput, sanitizeSlugTyping } from '../src/utils/slugify.js';
 import type { Article } from '../src/types/index.js';
 import { injectMetaTags, buildArticleBodyHtml, escapeHtml, injectSeoLists } from '../src/lib/edge/metaInjection.js';
 import { SEO_LIST_FILM_TRIM } from '../src/lib/edge/seoListFilms.js';
@@ -4087,6 +4092,21 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
         panduanRobots.header === 'noindex, follow'
     );
 
+    // /panduan-leaderboard follows the same noindex policy as /panduan so it
+    // cannot be advertised by a sitemap while claiming to be indexable.
+    const leaderboardResponse = await middleware(botRequest('/panduan-leaderboard'));
+    const leaderboardHtml = await leaderboardResponse.text();
+    const leaderboardRobots = robotsOf(leaderboardResponse, leaderboardHtml);
+    check(
+      '/panduan-leaderboard remains reachable',
+      leaderboardResponse.status === 200
+    );
+    check(
+      '/panduan-leaderboard is noindex in meta and X-Robots-Tag',
+      leaderboardRobots.meta === 'noindex, follow' &&
+        leaderboardRobots.header === 'noindex, follow'
+    );
+
     articleListOverride.documents = null;
     clearSeoListsCache();
   }
@@ -5205,6 +5225,139 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
         getOgContent(injectedOne, 'og:image:width') === '' &&
         getOgContent(injectedOne, 'og:image:height') === ''
     );
+  }
+
+  // Alt text: the shared app shell ships on every bot response, so a blank alt
+  // there becomes an accessibility/SEO regression on all 148 sitemap URLs.
+  {
+    const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const shellImg = /<img\b[^>]*\bsrc=["']\/sotoy-logo-full\.webp["'][^>]*>/i.exec(indexHtml)?.[0] || '';
+    check(
+      'index.html app-shell logo has the shared meaningful alt text',
+      /alt=["']Sotoy Film[^"']*["']/i.test(shellImg) && !/\balt=["']{2}/i.test(shellImg)
+    );
+
+    const emptyAltNonDecorative = (html: string): string[] =>
+      [...html.matchAll(/<img\b[^>]*>/gi)]
+        .map(match => match[0])
+        .filter(
+          tag =>
+            /\balt=(["'])\1/i.test(tag) &&
+            !/\baria-hidden=(["'])true\1/i.test(tag) &&
+            !/\brole=(["'])presentation\1/i.test(tag)
+        );
+
+    for (const path of [
+      '/',
+      '/artikel/published-article',
+      '/kategori/movies',
+      '/tentang-kami',
+    ]) {
+      const html = await (await middleware(botRequest(path))).text();
+      check(
+        `${path} bot HTML has no non-decorative empty-alt <img>`,
+        emptyAltNonDecorative(html).length === 0
+      );
+    }
+  }
+
+  // Homepage structured data: bot HTML must match the client's WebSite +
+  // Organization pair, now without the SearchAction that pointed at a
+  // noindex /search page.
+  {
+    const collectSchemaNodes = (html: string): any[] => {
+      const nodes: any[] = [];
+      for (const match of html.matchAll(
+        /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+      )) {
+        try {
+          const parsed = JSON.parse(match[1]);
+          if (Array.isArray(parsed)) nodes.push(...parsed);
+          else nodes.push(parsed);
+        } catch {
+          // Invalid JSON is a failure of its own; count nothing here.
+        }
+      }
+      return nodes;
+    };
+
+    const homeHtml = await (await middleware(botRequest('/'))).text();
+    const homeSchemas = collectSchemaNodes(homeHtml);
+    const websiteNodes = homeSchemas.filter(node => node?.['@type'] === 'WebSite');
+    const organizationNodes = homeSchemas.filter(node => node?.['@type'] === 'Organization');
+    check(
+      'homepage bot HTML emits exactly one WebSite JSON-LD',
+      websiteNodes.length === 1
+    );
+    check(
+      'homepage bot HTML emits exactly one Organization JSON-LD',
+      organizationNodes.length === 1
+    );
+    check(
+      'homepage WebSite no longer advertises a noindex SearchAction',
+      websiteNodes[0]?.potentialAction === undefined
+    );
+
+    const websiteSchema = generateWebSiteSchema('https://www.sotoyfilm.my.id');
+    const organizationSchema = generateOrganizationSchema('https://www.sotoyfilm.my.id');
+    check(
+      'client WebSite schema matches the bot node and omits SearchAction',
+      websiteSchema['@type'] === 'WebSite' && websiteSchema.potentialAction === undefined
+    );
+    check(
+      'client Organization schema is a single Organization node',
+      organizationSchema['@type'] === 'Organization' &&
+        organizationSchema['@id'] === 'https://www.sotoyfilm.my.id/#organization'
+    );
+  }
+
+  // Slug input helpers: lenient while typing, strict on blur/save.
+  {
+    check(
+      'sanitizeSlugTyping keeps a trailing hyphen while typing',
+      sanitizeSlugTyping('review-') === 'review-'
+    );
+    check(
+      'sanitizeSlugTyping keeps leading and trailing hyphens',
+      sanitizeSlugTyping('-review-film-') === '-review-film-'
+    );
+    check(
+      'sanitizeSlugTyping lowercases, strips diacritics and collapses runs',
+      sanitizeSlugTyping('Review  Film') === 'review-film'
+    );
+    check(
+      'normalizeSlugInput trims a trailing hyphen after blur',
+      normalizeSlugInput('review-') === 'review'
+    );
+    check(
+      'normalizeSlugInput trims leading and trailing hyphens',
+      normalizeSlugInput('-review-film-') === 'review-film'
+    );
+    check(
+      'normalizeSlugInput strips accents and invalid punctuation',
+      normalizeSlugInput('Café Noir!!') === 'cafe-noir'
+    );
+    check(
+      'normalizeSlugInput trims leading hyphens',
+      normalizeSlugInput('-review-film-la-bola-negra') === 'review-film-la-bola-negra'
+    );
+    check(
+      'normalizeSlugInput trims trailing hyphens',
+      normalizeSlugInput('review-film--') === 'review-film'
+    );
+    check(
+      'normalizeSlugInput collapses repeated hyphens',
+      normalizeSlugInput('review---film') === 'review-film'
+    );
+    check(
+      'normalizeSlugInput lowercases and turns separators into one hyphen',
+      normalizeSlugInput('Review Film: Part 2') === 'review-film-part-2'
+    );
+    check(
+      'normalizeSlugInput removes invalid characters on both ends',
+      normalizeSlugInput('--Film: Review!!--') === 'film-review'
+    );
+    check('normalizeSlugInput leaves a clean slug untouched', normalizeSlugInput('dune-part-two') === 'dune-part-two');
   }
 
   return { passed, failed };

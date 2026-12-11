@@ -24,6 +24,15 @@
       ]
     },
     {
+      "source": "/panduan-leaderboard",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, follow"
+        }
+      ]
+    },
+    {
       "source": "/buzz/:path*",
       "headers": [
         {
