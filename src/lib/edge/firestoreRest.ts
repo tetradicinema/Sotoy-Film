@@ -121,6 +121,14 @@ const META_FIELD_PATHS = [
  */
 const COLLECTION_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
+/**
+ * Both collection scan strategies share the same page size and page cap so an
+ * incomplete scan can never silently look complete just because one strategy
+ * stopped at its limit. 5 pages × 300 documents = 1,500 documents max.
+ */
+const COLLECTION_SCAN_PAGE_SIZE = 300;
+const COLLECTION_SCAN_MAX_PAGES = 5;
+
 interface CachedCollection {
   docs: any[];
   timestamp: number;
@@ -752,7 +760,7 @@ async function fetchCollectionDocumentsResult(
     do {
       pageCount++;
       const maskParams = META_FIELD_PATHS.map(f => `mask.fieldPaths=${encodeURIComponent(f)}`).join('&');
-      let endpoint = `${FIRESTORE_DOCUMENTS_URL}/${collection}?pageSize=300&key=${FIRESTORE_API_KEY}&${maskParams}`;
+      let endpoint = `${FIRESTORE_DOCUMENTS_URL}/${collection}?pageSize=${COLLECTION_SCAN_PAGE_SIZE}&key=${FIRESTORE_API_KEY}&${maskParams}`;
       if (pageToken) {
         endpoint += `&pageToken=${encodeURIComponent(pageToken)}`;
       }
@@ -784,7 +792,7 @@ async function fetchCollectionDocumentsResult(
         pageFailed = true;
       }
       pageToken = data.nextPageToken;
-    } while (pageToken && pageCount < 5);
+    } while (pageToken && pageCount < COLLECTION_SCAN_MAX_PAGES);
 
     // Complete only when every page read and the collection was exhausted.
     // A failed page or a token still pending at the page cap is partial.
@@ -813,58 +821,90 @@ async function fetchCollectionDocumentsResult(
     // Proceed to runQuery fallback
   }
 
-  // Strategy B: POST .../documents:runQuery with projected select fields
+  // Strategy B: POST .../documents:runQuery with projected select fields and
+  // offset pagination. runQuery has no page token, so each page advances by
+  // `offset`. A short page proves the collection was exhausted; a failed page
+  // or the page cap keeps the scan incomplete so a miss cannot become a 404.
   try {
-    const queryRes = await fetchWithTimeout(
-      `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${FIRESTORE_API_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: collection }],
-            select: {
-              fields: META_FIELD_PATHS.map(fieldPath => ({ fieldPath })),
-            },
-            limit: 300,
+    const allDocs: any[] = [];
+    let pageFailed = false;
+    let strategyBComplete = false;
+
+    for (let pageIndex = 0; pageIndex < COLLECTION_SCAN_MAX_PAGES; pageIndex++) {
+      const offset = pageIndex * COLLECTION_SCAN_PAGE_SIZE;
+      let queryRes: Response;
+      try {
+        queryRes = await fetchWithTimeout(
+          `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${FIRESTORE_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              structuredQuery: {
+                from: [{ collectionId: collection }],
+                select: {
+                  fields: META_FIELD_PATHS.map(fieldPath => ({ fieldPath })),
+                },
+                offset,
+                limit: COLLECTION_SCAN_PAGE_SIZE,
+              },
+            }),
+            signal,
           },
-        }),
-        signal,
-      },
-      2500
-    );
+          2500
+        );
+      } catch {
+        pageFailed = true;
+        break;
+      }
 
-    let results: any = null;
-    try {
-      results = await queryRes.json();
-    } catch {
-      // ignore
-    }
+      if (!queryRes.ok) {
+        pageFailed = true;
+        break;
+      }
 
-    if (queryRes.ok && Array.isArray(results)) {
+      let results: any = null;
+      try {
+        results = await queryRes.json();
+      } catch {
+        pageFailed = true;
+        break;
+      }
+
+      if (!Array.isArray(results)) {
+        pageFailed = true;
+        break;
+      }
+
       succeeded = true;
-      let docs = results
+      const pageDocs = results
         .filter((r: any) => r && r.document)
         .map((r: any) => r.document);
+      allDocs.push(...pageDocs);
 
-      if (collection === 'articles') {
-        docs = docs.filter(doc => {
-          const parsed = parseFirestoreFields(doc);
-          return isArticlePublished(parsed);
-        });
+      if (pageDocs.length < COLLECTION_SCAN_PAGE_SIZE) {
+        strategyBComplete = true;
+        break;
       }
-
-      // A runQuery without pagination stops at its limit; hitting the limit
-      // means there may be more documents we did not see.
-      const strategyBComplete = docs.length < 300;
-
-      if (docs.length > 0) {
-        complete = strategyBComplete;
-        collectionCache[collection] = { docs, timestamp: Date.now(), complete };
-        return { docs, ok: true, complete };
-      }
-      if (strategyBComplete) complete = true;
     }
+
+    // Completeness is decided by the raw page length, before draft filtering.
+    // Filtering articles first would make a 300-doc page of mostly drafts look
+    // like a short page and wrongly mark the scan complete.
+    let docs = allDocs;
+    if (collection === 'articles') {
+      docs = docs.filter(doc => {
+        const parsed = parseFirestoreFields(doc);
+        return isArticlePublished(parsed);
+      });
+    }
+
+    if (docs.length > 0) {
+      complete = strategyBComplete && !pageFailed;
+      collectionCache[collection] = { docs, timestamp: Date.now(), complete };
+      return { docs, ok: true, complete };
+    }
+    if (strategyBComplete && !pageFailed) complete = true;
   } catch (err) {
     console.error('[Edge Firestore] Collection fetch error:', err);
   }

@@ -886,7 +886,7 @@ const MATRIX_UAS: Array<[string, string]> = [
 
 interface MatrixMock {
   targeted: () => Response;
-  listQuery?: () => Response;
+  listQuery?: (structuredQuery: any) => Response;
   scanPage?: (url: string) => Response;
   direct?: (url: string) => Response;
 }
@@ -904,7 +904,7 @@ function makeMatrixFetch(mock: MatrixMock): typeof fetch {
       }
       // Only the targeted lookup carries a `where`; list/scan queries don't.
       if (sq && sq.where) return mock.targeted();
-      return mock.listQuery ? mock.listQuery() : jsonResponse([]);
+      return mock.listQuery ? mock.listQuery(sq) : jsonResponse([]);
     }
     if (/\/documents\/(?:films|articles)\?/.test(url)) {
       return mock.scanPage ? mock.scanPage(url) : jsonResponse({ documents: [] });
@@ -1264,6 +1264,162 @@ async function runConcurrentScanTests(): Promise<void> {
   globalThis.fetch = realFetch;
 }
 
+async function runLargeFilmCollectionScanTests(): Promise<void> {
+  console.log('\n--- Large film collection (runQuery offset pagination) ---\n');
+
+  const targetSlug = 'missing-from-large-film-collection';
+  const PAGE_SIZE = 300;
+
+  const pageResults = (offset: number, count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      ({ document: filmDoc(`filler-${offset + index}`, `Filler ${offset + index}`) })
+    );
+
+  const makeLargeScanFetch = (
+    pageAtOffset: (offset: number) => Response
+  ): typeof fetch =>
+    makeMatrixFetch({
+      targeted: () => jsonResponse([]),
+      direct: () => jsonResponse({ error: { code: 404 } }, 404),
+      // Force Strategy B: the GET collection scan fails on its first page.
+      scanPage: () => jsonResponse({ error: { code: 503 } }, 503),
+      listQuery: (sq: any) => pageAtOffset(Number(sq?.offset) || 0),
+    });
+
+  // 1. More than one page of films, then a short page: the scan is complete,
+  // so the miss is a real 404.
+  {
+    resetMatrixCaches();
+    globalThis.fetch = makeLargeScanFetch(offset => {
+      if (offset === 0) return jsonResponse(pageResults(0, PAGE_SIZE));
+      if (offset === PAGE_SIZE) return jsonResponse(pageResults(PAGE_SIZE, 25));
+      return jsonResponse([]);
+    });
+    const response = await middleware(botRequest(`/film/${targetSlug}`, GOOGLEBOT));
+    const body = await response.text();
+    assert(
+      response.status === 404,
+      'large film collection: complete paginated miss responds 404'
+    );
+    assertEquals(
+      response.headers.get('cache-control'),
+      'no-store',
+      'large film collection: complete-miss 404 uses no-store'
+    );
+    assertEquals(
+      response.headers.get('x-robots-tag'),
+      'noindex, follow',
+      'large film collection: complete-miss 404 is noindex, follow'
+    );
+    assertEquals(
+      response.headers.get('x-sotoy-prerender'),
+      'not-found',
+      'large film collection: complete-miss 404 is marked not-found'
+    );
+    assert(
+      !body.includes('Tenet') && !body.includes('Filler 0'),
+      'large film collection: complete-miss 404 does not leak collection content'
+    );
+  }
+
+  // 2. A later page fails: the scan is incomplete, so the same miss must be an
+  // uncertain 503 instead of a false 404.
+  {
+    resetMatrixCaches();
+    globalThis.fetch = makeLargeScanFetch(offset => {
+      if (offset === 0) return jsonResponse(pageResults(0, PAGE_SIZE));
+      return jsonResponse({ error: { code: 503 } }, 503);
+    });
+    const response = await middleware(botRequest(`/film/${targetSlug}`, GOOGLEBOT));
+    const body = await response.text();
+    assert(
+      response.status === 503,
+      'large film collection: a failed later page returns 503'
+    );
+    assertEquals(
+      response.headers.get('cache-control'),
+      'no-store',
+      'large film collection: page-failure 503 uses no-store'
+    );
+    assertEquals(
+      response.headers.get('retry-after'),
+      '120',
+      'large film collection: page-failure 503 asks crawlers to retry'
+    );
+    assertEquals(
+      response.headers.get('x-sotoy-prerender'),
+      'error',
+      'large film collection: page-failure 503 is marked error'
+    );
+    assert(
+      !body.includes('<div id="root">'),
+      'large film collection: page-failure 503 never serves the SPA shell'
+    );
+  }
+
+  // 3. Every page is full up to the bounded cap: the scan is incomplete, so it
+  // must not be treated as a confirmed miss.
+  {
+    resetMatrixCaches();
+    globalThis.fetch = makeLargeScanFetch(offset =>
+      jsonResponse(pageResults(offset, PAGE_SIZE))
+    );
+    const response = await middleware(botRequest(`/film/${targetSlug}`, GOOGLEBOT));
+    const body = await response.text();
+    assert(
+      response.status === 503,
+      'large film collection: hitting the page cap returns 503'
+    );
+    assertEquals(
+      response.headers.get('cache-control'),
+      'no-store',
+      'large film collection: cap-hit 503 uses no-store'
+    );
+    assertEquals(
+      response.headers.get('x-sotoy-prerender'),
+      'error',
+      'large film collection: cap-hit 503 is marked error'
+    );
+    assert(
+      !body.includes('<div id="root">'),
+      'large film collection: cap-hit 503 never serves the SPA shell'
+    );
+  }
+
+  // 4. A real film that lives on a later page still resolves: pagination must
+  // not turn existing entities into misses.
+  {
+    resetMatrixCaches();
+    const foundSlug = 'tenet';
+    const foundPage = pageResults(PAGE_SIZE, 25);
+    foundPage[0] = {
+      document: filmDoc(foundSlug, 'Tenet', { year: { integerValue: '2020' } }),
+    };
+    globalThis.fetch = makeLargeScanFetch(offset => {
+      if (offset === 0) return jsonResponse(pageResults(0, PAGE_SIZE));
+      if (offset === PAGE_SIZE) return jsonResponse(foundPage);
+      return jsonResponse([]);
+    });
+    const response = await middleware(botRequest(`/film/${foundSlug}`, GOOGLEBOT));
+    const body = await response.text();
+    assert(
+      response.status === 200,
+      'large film collection: a film on a later page still responds 200'
+    );
+    assertEquals(
+      response.headers.get('x-sotoy-prerender'),
+      'ok',
+      'large film collection: the later-page film is marked ok'
+    );
+    assert(
+      body.includes('<h1>') && body.includes('Tenet'),
+      'large film collection: the later-page film renders its title'
+    );
+  }
+
+  globalThis.fetch = realFetch;
+}
+
 async function main(): Promise<void> {
   try {
     await runSitemapTests();
@@ -1276,6 +1432,7 @@ async function main(): Promise<void> {
     await runStaleNoRenewalTests();
     await runConcurrentScanTests();
     await runBotFailClosedMatrixTests();
+    await runLargeFilmCollectionScanTests();
   } finally {
     console.warn = realWarn;
     Date.now = realDateNow;

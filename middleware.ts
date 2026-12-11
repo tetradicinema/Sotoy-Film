@@ -444,9 +444,10 @@ async function buildEntityNotFoundResponse(
   request: Request,
   collection: 'films' | 'articles',
   slug: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  baseHtmlPromise?: Promise<string>
 ): Promise<Response> {
-  let html = await fetchBaseHtml(request, signal);
+  let html = baseHtmlPromise ? await baseHtmlPromise : await fetchBaseHtml(request, signal);
   if (!html) html = FALLBACK_HTML_TEMPLATE;
 
   const pathSegment = collection === 'films' ? 'film' : 'artikel';
@@ -555,6 +556,10 @@ async function buildStaticRouteResponse(
   isListRoute: boolean,
   categoryInfo?: CategoryRouteInfo
 ): Promise<Response> {
+  // Start the shell fetch alongside the entity/list work below; the HTML is
+  // only needed when the response is assembled.
+  const baseHtmlPromise = fetchBaseHtml(request);
+
   const categoryContent = categoryInfo?.content || null;
   const categoryCanonicalUrl = categoryContent
     ? `${AUTHOR_PROFILE_BASE_URL}/kategori/${categoryContent.hubSlug}${
@@ -578,11 +583,6 @@ async function buildStaticRouteResponse(
   const isTermsPage = cleanPath === '/syarat-ketentuan';
   const isCommunityPage = cleanPath === '/komunitas';
   const isRecommendationsPage = cleanPath === '/rekomendasi-film';
-
-  let html = await fetchBaseHtml(request);
-  if (!html) {
-    html = FALLBACK_HTML_TEMPLATE;
-  }
 
   let films: any[] | null = null;
   let articles: any[] | null = null;
@@ -645,6 +645,11 @@ async function buildStaticRouteResponse(
       content: categoryContent,
       articles: bodyArticles,
     });
+  }
+
+  let html = await baseHtmlPromise;
+  if (!html) {
+    html = FALLBACK_HTML_TEMPLATE;
   }
 
   let finalHtml = injectMetaTags(html, {
@@ -1242,6 +1247,9 @@ export default async function middleware(request: Request): Promise<Response> {
     // 2. Resolve the entity through the cached lookup, which distinguishes a
     // real missing slug from a transient Firestore failure or an uncertain
     // (degraded/incomplete/stale) miss. All bots get the same contract.
+    // The shell fetch runs in parallel; it is reused by both the 200 and 404
+    // branches so the origin is not asked for index.html twice.
+    const baseHtmlPromise = fetchBaseHtml(request, deadlineSignal);
     const resolved = await resolveBotEntity(collection, slug, deadlineSignal);
     if (deadlineSignal.aborted) {
       stopDeadline();
@@ -1256,7 +1264,8 @@ export default async function middleware(request: Request): Promise<Response> {
         request,
         collection,
         slug,
-        deadlineSignal
+        deadlineSignal,
+        baseHtmlPromise
       );
       stopDeadline();
       return notFoundResponse;
@@ -1395,8 +1404,8 @@ export default async function middleware(request: Request): Promise<Response> {
       : [];
     const articleSchemaDescription = stripHtmlTags(rawDescription).slice(0, 250);
 
-    // 4. Fetch the base index.html from origin (5-minute shell cache)
-    const baseHtml = await fetchBaseHtml(request, deadlineSignal);
+    // 4. Await the shell fetch started before the entity lookup.
+    const baseHtml = await baseHtmlPromise;
     if (deadlineSignal.aborted) {
       stopDeadline();
       return serviceUnavailableResponse();

@@ -24,6 +24,10 @@ import {
 } from '../src/utils/seoMetadata.js';
 import { clearSeoListsCache } from '../src/lib/edge/firestoreRest.js';
 import {
+  clearEntityResilienceCaches,
+  fetchEntityDataResult,
+} from '../src/lib/edge/firestoreRest.js';
+import {
   createArticleSchemaFromArticle,
   generateOrganizationSchema,
   generateWebSiteSchema,
@@ -2825,6 +2829,84 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       'missing film 404 body does not leak entity content',
       !missingBody.includes('Breaking Bad') && missingBody.includes('noindex')
     );
+  }
+
+  // Strategy B runQuery offset pagination for a film collection above 300
+  // documents. The GET scan is forced to fail so the offset pages decide the
+  // outcome: a short page proves the miss, while a failed page or the cap must
+  // keep the lookup uncertain instead of returning a false 404.
+  {
+    const sharedMockFetch = globalThis.fetch;
+    const PAGE_SIZE = 300;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    const pageResults = (offset: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        document: {
+          name: `projects/test/databases/(default)/documents/films/paged-film-${offset + index}`,
+          fields: {
+            id: { stringValue: `paged-film-${offset + index}` },
+            slug: { stringValue: `paged-film-${offset + index}` },
+            title: { stringValue: `Paged Film ${offset + index}` },
+          },
+        },
+      }));
+    const installPagedFetch = (pageAtOffset: (offset: number) => Response) => {
+      globalThis.fetch = (async (input: any, init?: RequestInit) => {
+        const urlStr = String(input);
+        if (urlStr.includes(':runQuery')) {
+          let structuredQuery: any = null;
+          try {
+            structuredQuery = JSON.parse(String(init?.body || '{}')).structuredQuery;
+          } catch {
+            structuredQuery = null;
+          }
+          if (structuredQuery?.where) return json([]);
+          return pageAtOffset(Number(structuredQuery?.offset) || 0);
+        }
+        if (/\/documents\/films\?/.test(urlStr)) return json({ error: { code: 503 } }, 503);
+        if (/\/documents\/films\/[^?]+/.test(urlStr)) return json({ error: { code: 404 } }, 404);
+        return json({});
+      }) as typeof fetch;
+    };
+
+    clearEntityResilienceCaches();
+    installPagedFetch(offset => {
+      if (offset === 0) return json(pageResults(0, PAGE_SIZE));
+      if (offset === PAGE_SIZE) return json(pageResults(PAGE_SIZE, 25));
+      return json([]);
+    });
+    const completeMiss = await fetchEntityDataResult('films', 'missing-large-paged-film');
+    check(
+      'large Strategy B scan: a short page proves a clean miss',
+      completeMiss.status === 'not-found'
+    );
+
+    clearEntityResilienceCaches();
+    installPagedFetch(offset =>
+      offset === 0
+        ? json(pageResults(0, PAGE_SIZE))
+        : json({ error: { code: 503 } }, 503)
+    );
+    const failedPage = await fetchEntityDataResult('films', 'missing-large-paged-film');
+    check(
+      'large Strategy B scan: a failed later page stays uncertain',
+      failedPage.status === 'error' && failedPage.degradedReason === 'incomplete'
+    );
+
+    clearEntityResilienceCaches();
+    installPagedFetch(offset => json(pageResults(offset, PAGE_SIZE)));
+    const cappedScan = await fetchEntityDataResult('films', 'missing-large-paged-film');
+    check(
+      'large Strategy B scan: hitting the page cap stays uncertain',
+      cappedScan.status === 'error' && cappedScan.degradedReason === 'incomplete'
+    );
+
+    globalThis.fetch = sharedMockFetch;
+    clearEntityResilienceCaches();
   }
 
   // Embedded prefetch payload for JS-rendering crawlers
