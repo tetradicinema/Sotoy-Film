@@ -7,10 +7,15 @@ import {
   normalizeCategoryCounts,
   resolveCategoryIndexing,
   resolveClientCategoryRobots,
+  selectIndexableCategories,
   CATEGORY_INDEX_ROBOTS,
   CATEGORY_NOINDEX_ROBOTS,
 } from '../src/utils/categoryIndexing';
 import { CATEGORY_SLUGS, normalizeCategorySlug } from '../src/content/categoryPages';
+import {
+  clearSeoListsCache,
+  fetchCategoryArticleData,
+} from '../src/lib/edge/firestoreRest';
 
 let passed = 0;
 let failed = 0;
@@ -166,5 +171,167 @@ assert(counts.subs['animation/lists'] === 1, 'animation/lists sub count is corre
 assert(counts.hubs.movies === 2, 'draft articles are not counted');
 assert(counts.subs['movies/reviews'] === 2, 'movies/reviews sub count is correct');
 
-console.log(`\n${passed} passed, ${failed} failed`);
-if (failed > 0) process.exit(1);
+/**
+ * Regression: a category that crosses the 3-article threshold only after the
+ * first 300 documents must be counted by the middleware exactly as the sitemap
+ * counts it. An incomplete scan must keep the legacy first-page decision.
+ */
+async function runBeyondFirstPageParityTest(): Promise<void> {
+  const realFetch = globalThis.fetch;
+
+  const article = (id: string, category: string, subCategory: string) => ({
+    id,
+    slug: id,
+    title: `Article ${id}`,
+    status: 'published',
+    category,
+    subCategory,
+    publishedAtTimestamp: '2026-11-01T00:00:00.000Z',
+  });
+
+  const encode = (item: ReturnType<typeof article>) => ({
+    name: `projects/test/databases/(default)/documents/articles/${item.id}`,
+    fields: {
+      id: { stringValue: item.id },
+      slug: { stringValue: item.slug },
+      title: { stringValue: item.title },
+      status: { stringValue: item.status },
+      category: { stringValue: item.category },
+      subCategory: { stringValue: item.subCategory },
+      publishedAtTimestamp: { stringValue: item.publishedAtTimestamp },
+    },
+  });
+
+  const firstPageArticles = Array.from({ length: 300 }, (_, index) =>
+    article(`movie-${index + 1}`, 'movies', 'news')
+  );
+  const secondPageArticles = [
+    ...Array.from({ length: 3 }, (_, index) =>
+      article(`gear-${index + 1}`, 'cinema-gear', 'gear-news')
+    ),
+    ...Array.from({ length: 147 }, (_, index) =>
+      article(`movie-${301 + index}`, 'movies', 'news')
+    ),
+  ];
+
+  const pageFor = (offset: number) =>
+    (offset === 0
+      ? firstPageArticles
+      : offset === 300
+        ? secondPageArticles
+        : []
+    ).map(item => ({ document: encode(item) }));
+
+  let failAfterFirstPage = false;
+  globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes(':runQuery')) {
+      let structuredQuery: any = null;
+      try {
+        structuredQuery = JSON.parse(String(init?.body || '{}')).structuredQuery;
+      } catch {
+        structuredQuery = null;
+      }
+      const offset = Number(structuredQuery?.offset) || 0;
+      if (failAfterFirstPage && offset >= 300) {
+        return new Response(JSON.stringify({ error: { code: 503 } }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(pageFor(offset)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  // Middleware path: counts come from the complete article scan.
+  clearSeoListsCache();
+  const middlewareData = await fetchCategoryArticleData();
+  assert(middlewareData !== null, 'complete category scan returns data');
+  assert(
+    middlewareData?.counts.hubs['cinema-gear'] === 3,
+    'middleware counts the hub article beyond the first 300'
+  );
+  const middlewareDecision = resolveCategoryIndexing({
+    isHub: true,
+    hubCount: middlewareData?.counts.hubs['cinema-gear'],
+  });
+  assert(
+    middlewareDecision.indexable,
+    'middleware marks the beyond-300 hub indexable'
+  );
+
+  // A first-page-only count would still see zero and exclude the hub: this is
+  // the disagreement the complete scan fixes.
+  const firstPageCounts = countArticlesByCategory(
+    firstPageArticles,
+    normalizeCategorySlug
+  );
+  const firstPageSelection = selectIndexableCategories(
+    firstPageCounts,
+    CATEGORY_SLUGS,
+    true
+  );
+  assert(
+    !firstPageSelection.hubs.includes('cinema-gear'),
+    'first page alone would exclude the beyond-300 hub'
+  );
+
+  // Sitemap path: the same complete article set, same shared helper.
+  const completeCounts = countArticlesByCategory(
+    [...firstPageArticles, ...secondPageArticles],
+    normalizeCategorySlug
+  );
+  const sitemapSelection = selectIndexableCategories(
+    completeCounts,
+    CATEGORY_SLUGS,
+    true
+  );
+  assert(
+    sitemapSelection.hubs.includes('cinema-gear'),
+    'sitemap selects the beyond-300 hub from complete counts'
+  );
+  assert(
+    sitemapSelection.hubs.includes('cinema-gear') ===
+      middlewareDecision.indexable,
+    'sitemap and middleware agree on the beyond-300 hub decision'
+  );
+
+  // Incomplete scan (later page fails): keep today's first-page behaviour; the
+  // partial read must not introduce a new failure mode or a new downgrade.
+  clearSeoListsCache();
+  failAfterFirstPage = true;
+  const realWarn = console.warn;
+  console.warn = () => {};
+  const fallbackData = await fetchCategoryArticleData();
+  console.warn = realWarn;
+  const normalizedFallback = normalizeCategoryCounts(
+    fallbackData?.counts || { hubs: {}, subs: {} },
+    CATEGORY_SLUGS
+  );
+  assert(
+    normalizedFallback.hubs['cinema-gear'] === 0,
+    'incomplete scan falls back to the legacy first-page counts'
+  );
+  assert(
+    !resolveCategoryIndexing({
+      isHub: true,
+      hubCount: normalizedFallback.hubs['cinema-gear'],
+    }).indexable,
+    'incomplete scan keeps the legacy noindex decision'
+  );
+
+  globalThis.fetch = realFetch;
+  clearSeoListsCache();
+}
+
+runBeyondFirstPageParityTest().then(() => {
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exit(1);
+});

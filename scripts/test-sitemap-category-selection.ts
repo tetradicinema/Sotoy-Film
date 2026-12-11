@@ -16,8 +16,12 @@
  *   npx tsx scripts/test-sitemap-category-selection.ts
  */
 
-import { selectIndexableCategories } from '../src/utils/categoryIndexing';
-import { CATEGORY_SLUGS } from '../src/content/categoryPages';
+import {
+  countArticlesByCategory,
+  resolveCategoryIndexing,
+  selectIndexableCategories,
+} from '../src/utils/categoryIndexing';
+import { CATEGORY_SLUGS, normalizeCategorySlug } from '../src/content/categoryPages';
 import { getStaticItems } from '../api/sitemap.js';
 
 let passed = 0;
@@ -152,6 +156,63 @@ const run = () => {
     JSON.stringify(flatten(failOpen)) ===
       JSON.stringify([...allHubs, ...allSubs]),
     'fail-open keeps every hub and sub when counts are unavailable'
+  );
+
+  // -------------------------------------------------------------------------
+  // Beyond the first 300 documents: a hub that only crosses the 3-article
+  // threshold on page 2 must be selected by the sitemap and by the middleware
+  // from the same complete counts.
+  // -------------------------------------------------------------------------
+  const firstPageArticles = Array.from({ length: 300 }, () => ({
+    status: 'published',
+    category: 'movies',
+    subCategory: 'news',
+  }));
+  const secondPageArticles = [
+    ...Array.from({ length: 3 }, () => ({
+      status: 'published',
+      category: 'cinema-gear',
+      subCategory: 'gear-news',
+    })),
+    ...Array.from({ length: 147 }, () => ({
+      status: 'published',
+      category: 'movies',
+      subCategory: 'news',
+    })),
+  ];
+
+  const completeCounts = countArticlesByCategory(
+    [...firstPageArticles, ...secondPageArticles],
+    normalizeCategorySlug
+  );
+  const beyondFirstPage = selectIndexableCategories(
+    completeCounts,
+    CATEGORY_SLUGS,
+    true
+  );
+  const middlewareDecision = resolveCategoryIndexing({
+    isHub: true,
+    hubCount: completeCounts.hubs['cinema-gear'],
+  });
+
+  assert(
+    beyondFirstPage.hubs.includes('cinema-gear'),
+    'sitemap selects a hub found only beyond the first 300 articles'
+  );
+  assert(
+    beyondFirstPage.hubs.includes('cinema-gear') ===
+      middlewareDecision.indexable,
+    'sitemap and middleware agree on the beyond-300 hub decision'
+  );
+
+  const firstPageOnly = selectIndexableCategories(
+    countArticlesByCategory(firstPageArticles, normalizeCategorySlug),
+    CATEGORY_SLUGS,
+    true
+  );
+  assert(
+    !firstPageOnly.hubs.includes('cinema-gear'),
+    'the same hub is absent when only the first 300 articles are counted'
   );
 
   // The live sitemap must never advertise the noindex utility pages.

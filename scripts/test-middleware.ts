@@ -5442,6 +5442,110 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     check('normalizeSlugInput leaves a clean slug untouched', normalizeSlugInput('dune-part-two') === 'dune-part-two');
   }
 
+  // Category counts must come from the complete article scan, not just the
+  // first 300 documents: a hub that only reaches the 3-article threshold on
+  // page 2 must be indexable on the bot category route.
+  {
+    const sharedMockFetch = globalThis.fetch;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    const shell = () =>
+      new Response(
+        '<!doctype html><html><head><title>Sotoy Film</title></head><body><div id="root"></div></body></html>',
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+    const articleDocument = (
+      id: string,
+      category: string,
+      subCategory: string
+    ) => ({
+      name: `projects/test/databases/(default)/documents/articles/${id}`,
+      fields: {
+        id: { stringValue: id },
+        slug: { stringValue: id },
+        title: { stringValue: `Article ${id}` },
+        status: { stringValue: 'published' },
+        category: { stringValue: category },
+        subCategory: { stringValue: subCategory },
+        publishedAtTimestamp: { stringValue: '2026-11-01T00:00:00.000Z' },
+      },
+    });
+
+    const firstPage = Array.from({ length: 300 }, (_, index) =>
+      articleDocument(`movie-${index + 1}`, 'movies', 'news')
+    );
+    const secondPage = [
+      ...Array.from({ length: 3 }, (_, index) =>
+        articleDocument(`gear-${index + 1}`, 'cinema-gear', 'gear-news')
+      ),
+      ...Array.from({ length: 147 }, (_, index) =>
+        articleDocument(`movie-${301 + index}`, 'movies', 'news')
+      ),
+    ];
+    const pageFor = (offset: number) =>
+      (offset === 0 ? firstPage : offset === 300 ? secondPage : []).map(
+        document => ({ document })
+      );
+
+    let failCategoryScan = false;
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/index.html')) return shell();
+      if (url.includes(':runQuery')) {
+        let structuredQuery: any = null;
+        try {
+          structuredQuery = JSON.parse(String(init?.body || '{}')).structuredQuery;
+        } catch {
+          structuredQuery = null;
+        }
+        if (structuredQuery?.where) return json([]);
+        const collectionId = structuredQuery?.from?.[0]?.collectionId;
+        if (collectionId === 'films') return json([]);
+        if (collectionId === 'articles') {
+          const offset = Number(structuredQuery?.offset) || 0;
+          if (failCategoryScan && offset >= 300) {
+            return json({ error: { code: 503 } }, 503);
+          }
+          return json(pageFor(offset));
+        }
+        return json([]);
+      }
+      if (/\/documents\/(?:films|articles)\/[^?]+/.test(url)) return json({}, 404);
+      return json({});
+    }) as typeof fetch;
+
+    clearSeoListsCache();
+    const hubResponse = await middleware(botRequest('/kategori/cinema-gear'));
+    const hubHtml = await hubResponse.text();
+    check(
+      'bot category hub counts articles beyond the first 300',
+      hubResponse.status === 200 &&
+        hubResponse.headers.get('x-robots-tag') === 'all' &&
+        getMetaContent(hubHtml, 'robots') === ''
+    );
+
+    // A failed later page keeps the legacy first-page counts: no new failure
+    // mode and no different noindex decision than before this change.
+    clearSeoListsCache();
+    failCategoryScan = true;
+    const realWarn = console.warn;
+    console.warn = () => {};
+    const fallbackResponse = await middleware(botRequest('/kategori/cinema-gear'));
+    console.warn = realWarn;
+    check(
+      'incomplete category scan keeps the legacy noindex decision',
+      fallbackResponse.status === 200 &&
+        fallbackResponse.headers.get('x-robots-tag') === 'noindex, follow' &&
+        getMetaContent(await fallbackResponse.text(), 'robots') === 'noindex, follow'
+    );
+
+    globalThis.fetch = sharedMockFetch;
+    clearSeoListsCache();
+  }
+
   return { passed, failed };
 }
 

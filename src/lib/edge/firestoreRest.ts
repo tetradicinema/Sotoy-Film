@@ -286,6 +286,26 @@ const CATEGORY_COUNTS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const CATEGORY_COUNTS_MAX_STALE_MS = 6 * 60 * 60 * 1000; // 6 hours
 const CATEGORY_PREVIEW_LIMIT = 20;
 
+/**
+ * Complete article scan for category counts. It follows the same offset
+ * pagination contract as the entity-scan Strategy B: a short page proves the
+ * collection is exhausted, while a failed page or the bounded page cap makes
+ * the scan incomplete. Only a complete scan replaces the counts; an incomplete
+ * one falls back to the single first page used before, so no category can be
+ * newly downgraded by a partial read.
+ */
+const CATEGORY_ARTICLE_SCAN_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const CATEGORY_ARTICLE_SCAN_PAGE_SIZE = 300;
+const CATEGORY_ARTICLE_SCAN_MAX_PAGES = 5;
+
+interface CachedCategoryArticleScan {
+  docs: any[];
+  timestamp: number;
+}
+
+let categoryArticleScanCache: CachedCategoryArticleScan | null = null;
+let categoryArticleScanInFlight: Promise<any[] | null> | null = null;
+
 /** Small projection rendered as a link in the category crawler body. */
 export interface CategoryArticlePreview {
   id: string;
@@ -309,6 +329,8 @@ interface CachedCategoryCounts {
   counts: CategoryCountSummary;
   articles: CategoryArticlePreviews;
   timestamp: number;
+  /** False when derived from the single first page (legacy behaviour). */
+  complete: boolean;
 }
 
 let categoryCountsCache: CachedCategoryCounts | null = null;
@@ -375,25 +397,169 @@ function buildCategoryArticlePreviews(articles: any[]): CategoryArticlePreviews 
   return { hubs, subs };
 }
 
-function cacheCategoryArticles(articles: any[]): CategoryArticleData {
+function cacheCategoryArticles(
+  articles: any[],
+  complete = true
+): CategoryArticleData {
   const counts = countArticlesByCategory(articles, normalizeCategorySlug);
   const previews = buildCategoryArticlePreviews(articles);
-  categoryCountsCache = { counts, articles: previews, timestamp: Date.now() };
+  categoryCountsCache = { counts, articles: previews, timestamp: Date.now(), complete };
   return { counts, articles: previews };
 }
 
 /**
- * Returns the cached category counts plus the newest article previews,
- * fetching the article list when needed. A missing/failed fetch fails open
- * (returns null); an expired cache is served as a bounded stale-if-error
- * fallback so a transient outage does not flip indexable categories to noindex
- * or blank the crawler article list.
+ * The #seo-lists path only reads the first page. Keep its counts for the
+ * crawler body, but never let them replace a fresh complete scan.
+ */
+function cachePartialCategoryArticles(articles: any[]): void {
+  const cached = categoryCountsCache;
+  if (
+    cached?.complete &&
+    Date.now() - cached.timestamp < CATEGORY_COUNTS_CACHE_TTL_MS
+  ) {
+    return;
+  }
+  cacheCategoryArticles(articles, false);
+}
+
+/**
+ * Reads every article page needed for category counts. Returns null when the
+ * scan cannot be proven complete; callers then keep the previous first-page
+ * behaviour and no category is downgraded because of a partial scan.
+ */
+async function fetchCompleteCategoryArticleScan(
+  signal?: AbortSignal
+): Promise<any[] | null> {
+  const cached = categoryArticleScanCache;
+  if (cached && Date.now() - cached.timestamp < CATEGORY_ARTICLE_SCAN_TTL_MS) {
+    return cached.docs;
+  }
+  if (categoryArticleScanInFlight) return categoryArticleScanInFlight;
+
+  const task = (async (): Promise<any[] | null> => {
+    const collected: any[] = [];
+    let firstPageSucceeded = false;
+    let complete = false;
+
+    try {
+      for (let page = 0; page < CATEGORY_ARTICLE_SCAN_MAX_PAGES; page++) {
+        const offset = page * CATEGORY_ARTICLE_SCAN_PAGE_SIZE;
+
+        let res: Response;
+        try {
+          res = await fetchWithTimeout(
+            `${FIRESTORE_DOCUMENTS_URL}:runQuery?key=${FIRESTORE_API_KEY}`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({
+                structuredQuery: {
+                  from: [{ collectionId: 'articles' }],
+                  select: {
+                    fields: LIST_ARTICLE_FIELD_PATHS.map(fieldPath => ({ fieldPath })),
+                  },
+                  offset,
+                  limit: CATEGORY_ARTICLE_SCAN_PAGE_SIZE,
+                },
+              }),
+              signal,
+            },
+            2500
+          );
+        } catch {
+          break;
+        }
+
+        if (!res.ok) {
+          console.warn(
+            `[Edge Firestore] Category article scan failed (status ${res.status})`
+          );
+          break;
+        }
+
+        let results: any;
+        try {
+          results = await res.json();
+        } catch {
+          break;
+        }
+        if (!Array.isArray(results)) break;
+
+        const pageDocs = results
+          .filter((entry: any) => entry && entry.document)
+          .map((entry: any) => entry.document);
+
+        firstPageSucceeded = true;
+        for (const raw of pageDocs) {
+          const parsed = parseFirestoreFields(raw);
+          if (!parsed.id && typeof raw?.name === 'string') {
+            const docId = raw.name.split('/').pop();
+            if (docId) parsed.id = docId;
+          }
+          if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+            collected.push(parsed);
+          }
+        }
+
+        if (pageDocs.length < CATEGORY_ARTICLE_SCAN_PAGE_SIZE) {
+          complete = true;
+          break;
+        }
+      }
+    } catch {
+      // Treat any unexpected failure as incomplete below.
+    }
+
+    // A failed page or the page cap means the article set is not proven
+    // complete. Do not cache or count it; let the caller use the legacy path.
+    if (!firstPageSucceeded || !complete) return null;
+
+    const published = collected
+      .filter((doc: Record<string, any>) => isArticlePublished(doc))
+      .sort(
+        (a: Record<string, any>, b: Record<string, any>) =>
+          getListArticleTime(b) - getListArticleTime(a)
+      );
+
+    categoryArticleScanCache = { docs: published, timestamp: Date.now() };
+    return published;
+  })();
+
+  categoryArticleScanInFlight = task;
+  try {
+    return await task;
+  } finally {
+    categoryArticleScanInFlight = null;
+  }
+}
+
+/**
+ * Returns the cached category counts plus the newest article previews.
+ *
+ * Counts are built from a complete paginated article scan so they match the
+ * sitemap's complete scan. If that scan is incomplete or fails, the previous
+ * single-first-page path is used unchanged (fail open on failure, bounded
+ * stale-if-error), so no category is newly downgraded by a partial read.
  */
 export async function fetchCategoryArticleData(
   signal?: AbortSignal
 ): Promise<CategoryArticleData | null> {
   const cached = categoryCountsCache;
   const cachedAge = cached ? Date.now() - cached.timestamp : Infinity;
+  if (cached?.complete && cachedAge < CATEGORY_COUNTS_CACHE_TTL_MS) {
+    return { counts: cached.counts, articles: cached.articles };
+  }
+
+  const completeDocs = await fetchCompleteCategoryArticleScan(signal);
+  if (completeDocs !== null) {
+    return cacheCategoryArticles(completeDocs, true);
+  }
+
+  // Legacy path: use the fresh first-page counts if the #seo-lists fetch
+  // already produced them, otherwise fetch that first page exactly as before.
   if (cached && cachedAge < CATEGORY_COUNTS_CACHE_TTL_MS) {
     return { counts: cached.counts, articles: cached.articles };
   }
@@ -415,7 +581,7 @@ export async function fetchCategoryArticleData(
   if (refreshed && Date.now() - refreshed.timestamp < CATEGORY_COUNTS_CACHE_TTL_MS) {
     return { counts: refreshed.counts, articles: refreshed.articles };
   }
-  return cacheCategoryArticles(docs);
+  return cacheCategoryArticles(docs, false);
 }
 
 /**
@@ -431,6 +597,7 @@ export function clearSeoListsCache(): void {
   seoListCache.films = null;
   seoListCache.articles = null;
   categoryCountsCache = null;
+  categoryArticleScanCache = null;
 }
 
 function getListArticleTime(data: Record<string, any>): number {
@@ -639,8 +806,9 @@ export async function fetchListCollectionDocuments(
 
     // Count and preview before the 50-card cap: category indexability and the
     // crawler article list need the whole published page, not just the cards
-    // that fit in the bot payload.
-    cacheCategoryArticles(published);
+    // that fit in the bot payload. These first-page counts are only a fallback;
+    // fetchCategoryArticleData replaces them with a complete scan when possible.
+    cachePartialCategoryArticles(published);
     docs = published.slice(0, SEO_LIST_ARTICLE_LIMIT);
   } else {
     docs = docs.slice(0, SEO_LIST_PAGE_SIZE * SEO_LIST_FILM_MAX_PAGES);

@@ -601,9 +601,9 @@ async function buildStaticRouteResponse(
   let categoryBodyHtml = '';
 
   if (categoryInfo && categoryContent) {
-    // The list fetch above already populated the 10-minute category cache;
-    // this call therefore reuses that scan instead of issuing a second
-    // Firestore query.
+    // Counts come from the complete article scan shared with the sitemap, so
+    // the meta robots and X-Robots-Tag decision cannot drift from it. A failed
+    // or capped scan falls back to the legacy first-page counts.
     const categoryData = await fetchCategoryArticleData();
     const counts = categoryData?.counts;
     // A successful read with a missing key means zero articles. Only a null
