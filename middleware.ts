@@ -1429,10 +1429,13 @@ export default async function middleware(request: Request): Promise<Response> {
       director: data.director ? { '@type': 'Person', name: data.director } : undefined,
       actor: (data.castDetails?.map((c: any) => ({ '@type': 'Person', name: c.name })) || data.cast?.map((name: string) => ({ '@type': 'Person', name }))),
       genre: data.genres,
-      // Shared guard: normalized 1-10 score plus a real vote count. No review
-      // documents are loaded on this path, so reviewCount is intentionally omitted.
+      // Shared guard: combined 1-10 display score plus real community + critic
+      // votes. No review documents are loaded on this path, so reviewCount is
+      // intentionally omitted.
       aggregateRating: resolveAggregateRating({
         skorSotoy: data.skorSotoy,
+        criticsSkorSotoy: data.criticsSkorSotoy,
+        criticVotes: data.criticVotes,
         scoreScale: data.scoreScale,
         totalVotes: data.totalVotes,
       }) ?? undefined,

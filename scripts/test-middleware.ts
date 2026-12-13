@@ -33,6 +33,7 @@ import {
   generateWebSiteSchema,
 } from '../src/utils/schemaHelpers.js';
 import { normalizeSlugInput, sanitizeSlugTyping } from '../src/utils/slugify.js';
+import { resolveAggregateRating } from '../src/utils/aggregateRating.js';
 import type { Article } from '../src/types/index.js';
 import { injectMetaTags, buildArticleBodyHtml, escapeHtml, injectSeoLists } from '../src/lib/edge/metaInjection.js';
 import { SEO_LIST_FILM_TRIM } from '../src/lib/edge/seoListFilms.js';
@@ -291,7 +292,9 @@ function ratingGuardFilmDoc(
   title: string,
   skorSotoy: number,
   totalVotes: number,
-  legacy = false
+  legacy = false,
+  criticsSkorSotoy?: number,
+  criticVotes?: number
 ): Record<string, any> {
   const fields: Record<string, any> = {
     title: { stringValue: title },
@@ -302,6 +305,12 @@ function ratingGuardFilmDoc(
     totalVotes: { integerValue: String(totalVotes) },
   };
   if (!legacy) fields.scoreScale = { integerValue: '10' };
+  if (criticsSkorSotoy !== undefined) {
+    fields.criticsSkorSotoy = { doubleValue: criticsSkorSotoy };
+  }
+  if (criticVotes !== undefined) {
+    fields.criticVotes = { integerValue: String(criticVotes) };
+  }
   return { name: `${RATING_GUARD_DOC_PREFIX}/${slug}`, fields };
 }
 
@@ -609,6 +618,9 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
     { slug: 'votes-one-film', doc: ratingGuardFilmDoc('votes-one-film', 'Votes One Film', 8, 1) },
     { slug: 'votes-two-film', doc: ratingGuardFilmDoc('votes-two-film', 'Votes Two Film', 8, 2) },
     { slug: 'zero-score-film', doc: ratingGuardFilmDoc('zero-score-film', 'Zero Score Film', 0, 3) },
+    // Critic 7.6 x4 + citizen 7.0 x1: the bot JSON-LD must be the same combined
+    // 7.3 display score the client emits, with 5 real votes.
+    { slug: 'combined-rating-film', doc: ratingGuardFilmDoc('combined-rating-film', 'Combined Rating Film', 7.0, 1, false, 7.6, 4) },
   ];
   const ratingGuardDoc = ratingGuardDocs.find(item =>
     urlStr.includes(`/documents/films/${item.slug}`)
@@ -1929,6 +1941,37 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       schema?.aggregateRating?.bestRating === 10 &&
         schema?.aggregateRating?.worstRating === 1 &&
         schema?.aggregateRating?.ratingCount === 3
+    );
+  }
+
+  // Combined critic + citizen rating: the bot JSON-LD must match the shared
+  // builder (the same one the client schema uses), not the raw base score.
+  {
+    const response = await middleware(botRequest('/film/combined-rating-film'));
+    const html = await response.text();
+    const rawSchema = getLdJsonRaw(html);
+    let schema: any = null;
+    try {
+      schema = rawSchema ? JSON.parse(rawSchema) : null;
+    } catch {
+      schema = null;
+    }
+
+    const expected = resolveAggregateRating({
+      skorSotoy: 7.0,
+      criticsSkorSotoy: 7.6,
+      criticVotes: 4,
+      scoreScale: 10,
+      totalVotes: 1,
+    });
+    check(
+      'combined film bot JSON-LD equals the shared builder output',
+      JSON.stringify(schema?.aggregateRating) === JSON.stringify(expected)
+    );
+    check(
+      'combined film bot JSON-LD is 7.3 from 5 real votes',
+      schema?.aggregateRating?.ratingValue === 7.3 &&
+        schema?.aggregateRating?.ratingCount === 5
     );
   }
 

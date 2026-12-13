@@ -439,6 +439,9 @@ export function mapFilmData(raw: Record<string, any>, fallbackSlug: string): Fil
   if (curatorNote) film.curatorNote = curatorNote;
   const scoreScale = asOptionalNumber(raw.scoreScale);
   if (scoreScale !== undefined) film.scoreScale = scoreScale;
+  // A finite 0 is authoritative (the critic score is only a base), so keep it.
+  const criticVotes = asOptionalNumber(raw.criticVotes);
+  if (criticVotes !== undefined) film.criticVotes = criticVotes;
   const createdAt = asString(raw.createdAt);
   if (createdAt) film.createdAt = createdAt;
 

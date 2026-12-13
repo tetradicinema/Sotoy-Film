@@ -104,6 +104,8 @@ export interface MovieSchemaInput {
   trailerTitle?: string;
   whereToWatch?: { platform: string; type: string }[];
   skorSotoy: number;
+  criticsSkorSotoy?: number;
+  criticVotes?: number;
   scoreScale?: unknown;
   totalVotes: number;
   url?: string;
@@ -129,11 +131,14 @@ export function generateMovieSchema(input: MovieSchemaInput) {
     ? input.image.filter(Boolean).map(img => resolveAbsoluteUrl(img))
     : [resolveAbsoluteUrl(input.image)];
 
-  // AggregateRating uses the shared edge/client guard: normalized 1-10 score,
-  // finite integer vote count >= 3, and reviewCount only from real review docs.
+  // AggregateRating uses the shared edge/client guard: combined 1-10 display
+  // score, real community + critic votes >= 3, and reviewCount only from real
+  // review docs.
   const aggregateRating =
     resolveAggregateRating({
       skorSotoy: input.skorSotoy,
+      criticsSkorSotoy: input.criticsSkorSotoy,
+      criticVotes: input.criticVotes,
       scoreScale: input.scoreScale,
       totalVotes: input.totalVotes,
       reviewCount:
@@ -525,6 +530,8 @@ export function createMovieSchemaFromFilm(
     trailerTitle: film.trailerTitle,
     whereToWatch: film.whereToWatch,
     skorSotoy: Number(film.skorSotoy || 0),
+    criticsSkorSotoy: Number(film.criticsSkorSotoy || 0),
+    criticVotes: film.criticVotes,
     scoreScale: film.scoreScale,
     totalVotes: Number(film.totalVotes ?? 0),
     url: canonicalUrl,

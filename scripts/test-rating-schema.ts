@@ -38,6 +38,9 @@ const createFilm = (overrides: Partial<FilmItem> = {}): FilmItem => ({
   skorSotoy: 8.0,
   totalVotes: 0,
   criticsSkorSotoy: 8.0,
+  // Default fixture keeps the critic score as a base only (no real critic
+  // votes), matching the old community-only schema expectations.
+  criticVotes: 0,
   whereToWatch: [],
   scoreScale: 10,
   ...overrides,
@@ -74,8 +77,14 @@ const runTests = () => {
   );
   assertEquals(
     resolveAggregateRating(validInput({ skorSotoy: 11 })),
-    null,
-    'score 11 -> null'
+    {
+      '@type': 'AggregateRating',
+      ratingValue: 10,
+      bestRating: 10,
+      worstRating: 1,
+      ratingCount: 3,
+    },
+    'score 11 clamps to the visible 10-point score'
   );
   assertEquals(
     resolveAggregateRating(validInput({ skorSotoy: NaN })),
@@ -256,6 +265,121 @@ const runTests = () => {
     votesOnly.aggregateRating?.reviewCount,
     undefined,
     '4 votes with 0 review docs -> reviewCount omitted, never faked'
+  );
+
+  // ---------------------------------------------------------------------------
+  // Combined critic + citizen score (must match the visible display score)
+  // ---------------------------------------------------------------------------
+  assertEquals(
+    resolveAggregateRating({
+      skorSotoy: 7.0,
+      criticsSkorSotoy: 7.6,
+      criticVotes: 4,
+      scoreScale: 10,
+      totalVotes: 1,
+    }),
+    {
+      '@type': 'AggregateRating',
+      ratingValue: 7.3,
+      bestRating: 10,
+      worstRating: 1,
+      ratingCount: 5,
+    },
+    'critic 7.6 x4 + citizen 7.0 x1 -> ratingValue 7.3, ratingCount 5'
+  );
+
+  assertEquals(
+    resolveAggregateRating({
+      skorSotoy: 0,
+      criticsSkorSotoy: 8.4,
+      criticVotes: 3,
+      scoreScale: 10,
+      totalVotes: 0,
+    }),
+    {
+      '@type': 'AggregateRating',
+      ratingValue: 8.4,
+      bestRating: 10,
+      worstRating: 1,
+      ratingCount: 3,
+    },
+    'critics only 8.4 x3 -> ratingValue 8.4, ratingCount 3'
+  );
+
+  assertEquals(
+    resolveAggregateRating({
+      skorSotoy: 7.0,
+      criticsSkorSotoy: 0,
+      criticVotes: 0,
+      scoreScale: 10,
+      totalVotes: 2,
+    }),
+    null,
+    'citizens only with 2 votes -> below the gate, no aggregateRating'
+  );
+
+  assertEquals(
+    resolveAggregateRating({
+      skorSotoy: 7.0,
+      criticsSkorSotoy: 7.0,
+      criticVotes: 0,
+      scoreScale: 10,
+      totalVotes: 0,
+    }),
+    null,
+    'base-only film (no real votes) -> no aggregateRating'
+  );
+
+  assertEquals(
+    resolveAggregateRating({
+      skorSotoy: 7.0,
+      criticsSkorSotoy: 9.0,
+      criticVotes: 0,
+      scoreScale: 10,
+      totalVotes: 3,
+    }),
+    {
+      '@type': 'AggregateRating',
+      ratingValue: 7.0,
+      bestRating: 10,
+      worstRating: 1,
+      ratingCount: 3,
+    },
+    'finite criticVotes 0 ignores the critic base in value and count'
+  );
+
+  // Client (already-normalized film) and bot (raw document) must agree.
+  const combinedFilm = {
+    skorSotoy: 7.0,
+    criticsSkorSotoy: 7.6,
+    criticVotes: 4,
+    scoreScale: 10,
+    totalVotes: 1,
+  };
+  assertEquals(
+    createMovieSchemaFromFilm(createFilm(combinedFilm)).aggregateRating,
+    resolveAggregateRating(combinedFilm),
+    'client and bot produce identical aggregateRating for the same film'
+  );
+
+  const legacyCombinedFilm = {
+    skorSotoy: 4.6,
+    criticsSkorSotoy: 4.6,
+    criticVotes: 0,
+    scoreScale: undefined,
+    totalVotes: 3,
+  };
+  assertEquals(
+    createMovieSchemaFromFilm(
+      createFilm({
+        ...legacyCombinedFilm,
+        // The client has already doubled the legacy 5-scale value.
+        skorSotoy: 9.2,
+        criticsSkorSotoy: 9.2,
+      })
+    ).aggregateRating,
+    resolveAggregateRating(legacyCombinedFilm),
+    'client and bot agree on legacy 5-scale documents'
   );
 
   // ---------------------------------------------------------------------------
