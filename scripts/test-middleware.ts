@@ -621,6 +621,8 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
     // Critic 7.6 x4 + citizen 7.0 x1: the bot JSON-LD must be the same combined
     // 7.3 display score the client emits, with 5 real votes.
     { slug: 'combined-rating-film', doc: ratingGuardFilmDoc('combined-rating-film', 'Combined Rating Film', 7.0, 1, false, 7.6, 4) },
+    // Critics only: the body must print the critic group score, not the 0 base.
+    { slug: 'critics-only-body-film', doc: ratingGuardFilmDoc('critics-only-body-film', 'Critics Only Body Film', 0, 0, false, 8.4, 3) },
   ];
   const ratingGuardDoc = ratingGuardDocs.find(item =>
     urlStr.includes(`/documents/films/${item.slug}`)
@@ -1972,6 +1974,52 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       'combined film bot JSON-LD is 7.3 from 5 real votes',
       schema?.aggregateRating?.ratingValue === 7.3 &&
         schema?.aggregateRating?.ratingCount === 5
+    );
+
+    const root = getRootContent(html);
+    check(
+      'combined film body prints the combined 7.3/10 score',
+      root.includes('Skor Sotoy 7.3/10')
+    );
+    check(
+      'combined film body score equals the aggregateRating ratingValue',
+      schema?.aggregateRating?.ratingValue === 7.3 &&
+        root.includes(`Skor Sotoy ${schema.aggregateRating.ratingValue.toFixed(1)}/10`)
+    );
+  }
+
+  // Critics only: the body prints the critic group score and the JSON-LD agrees.
+  {
+    const response = await middleware(botRequest('/film/critics-only-body-film'));
+    const html = await response.text();
+    const root = getRootContent(html);
+    const rawSchema = getLdJsonRaw(html);
+    let schema: any = null;
+    try {
+      schema = rawSchema ? JSON.parse(rawSchema) : null;
+    } catch {
+      schema = null;
+    }
+
+    check(
+      'critics-only film body prints the critic score 8.4/10',
+      root.includes('Skor Sotoy 8.4/10')
+    );
+    check(
+      'critics-only film body score equals the aggregateRating ratingValue',
+      schema?.aggregateRating?.ratingValue === 8.4 &&
+        root.includes(`Skor Sotoy ${schema.aggregateRating.ratingValue.toFixed(1)}/10`)
+    );
+  }
+
+  // No votes but a stored base score: the body keeps printing the base as today.
+  {
+    const response = await middleware(botRequest('/film/votes-zero-film'));
+    const html = await response.text();
+    const root = getRootContent(html);
+    check(
+      'base-only film body still prints the stored 8.0/10 score',
+      root.includes('Skor Sotoy 8.0/10')
     );
   }
 

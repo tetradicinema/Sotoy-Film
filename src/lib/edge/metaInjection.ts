@@ -5,6 +5,7 @@
  */
 
 import { TWITTER_CREATOR } from '../../utils/seoMetadata.js';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings.js';
 import { buildArticlePath, buildFilmPath, buildCategoryPath } from '../../utils/entityPaths.js';
 import { pickArticleIsoDate } from './isoDate.js';
 import {
@@ -1188,22 +1189,36 @@ export function buildBusinessInquiriesBodyHtml(): string {
 }
 
 /**
- * Mirrors the app's read-time score handling (AppContext.tsx ~1238-1250 and
- * firestoreRestClient.ts ~260-278): a legacy document (scoreScale undefined)
- * with a stored 5-scale score (0 < stored <= 5.0) is DISPLAYED doubled, rounded
- * to one decimal; everything else is displayed as stored. Returns null when
- * there is no positive displayed score, so the bot HTML never prints "0" or a
- * fabricated fallback number.
+ * Doubles a legacy 5-scale film score exactly like aggregateRating.ts does
+ * (scoreScale undefined and 0 < value <= 5), so the crawler body shows the same
+ * value as the JSON-LD and the client.
+ */
+function normalizeLegacyFilmScore(value: unknown, scale: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return 0;
+  const isLegacy = scale === undefined;
+  return isLegacy && num > 0 && num <= 5 ? Number((num * 2).toFixed(1)) : num;
+}
+
+/**
+ * Returns the same combined score the app displays and the JSON-LD marks up
+ * (`resolveFilmDisplayScore().overall`): the simple mean of the critic and
+ * community group scores, or the surviving side, or the stored base when there
+ * are no real votes. Legacy 5-scale documents are doubled before resolving.
+ * Returns null when there is no positive displayed score, so the bot HTML never
+ * prints "0" or a fabricated fallback number.
  */
 function displayedFilmScore(data: Record<string, any>): number | null {
-  const stored = Number(data.skorSotoy);
-  if (!Number.isFinite(stored)) return null;
+  const scoreScale = data.scoreScale;
+  const overall = resolveFilmDisplayScore({
+    skorSotoy: normalizeLegacyFilmScore(data.skorSotoy, scoreScale),
+    criticsSkorSotoy: normalizeLegacyFilmScore(data.criticsSkorSotoy, scoreScale),
+    totalVotes: data.totalVotes,
+    criticVotes: data.criticVotes,
+    scoreScale,
+  }).overall;
 
-  const isLegacy = data.scoreScale === undefined;
-  const displayed =
-    isLegacy && stored > 0 && stored <= 5.0 ? Number((stored * 2).toFixed(1)) : stored;
-
-  return Number.isFinite(displayed) && displayed > 0 ? displayed : null;
+  return overall !== null && overall > 0 ? overall : null;
 }
 
 /** Maximum curatorNote length before truncation (at a word boundary). */
@@ -1319,9 +1334,10 @@ export function buildFilmBodyHtml(data: Record<string, any>): string {
     );
   }
 
-  // Only a real, positive, app-consistent score is printed, and only with real
-  // vote evidence (> 1): legacy seeds had totalVotes 1 without reviews, and a
-  // single vote must never look like an aggregate.
+  // Print the app-consistent combined score (the same value as the JSON-LD and
+  // the client). Vote counts stay hidden for a single vote: legacy seeds had
+  // totalVotes 1 without reviews, and a single vote must not look like an
+  // aggregate.
   const score = displayedFilmScore(data);
   const votesValue = Number(data.totalVotes);
   const votes =
