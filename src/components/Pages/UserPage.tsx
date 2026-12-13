@@ -80,6 +80,7 @@ import { isPublicProfile } from '../../utils/authFlow';
 import { sanitizeStoredLinks } from '../../utils/profileLinks';
 import { getHost } from '../../utils/safeUrl';
 import { getBuzzExcerpt } from '../../utils/savedBuzz';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 import { PLATFORM_META } from '../Common/ProfileLinksEditor';
 
 const AdminDashboard = React.lazy(() =>
@@ -1081,6 +1082,7 @@ export const UserPage: React.FC = () => {
             {/* Quick Buzz Composer directly inside Dashboard for own profile */}
             {isOwnProfile && (() => {
               const taggedFilm = films.find(f => f.id === newBuzzFilmId);
+              const taggedFilmScore = taggedFilm ? resolveFilmDisplayScore(taggedFilm).overall : null;
               return (
                 <form
                   onSubmit={handlePostDashboardBuzz}
@@ -1118,7 +1120,7 @@ export const UserPage: React.FC = () => {
                                 <h4 className="text-white font-bold text-xs truncate">{taggedFilm.title}</h4>
                               </div>
                               <p className="text-[11px] text-neutral-400 truncate">
-                                {taggedFilm.year} • ★ {taggedFilm.skorSotoy.toFixed(1)}
+                                {taggedFilm.year}{taggedFilmScore !== null ? ` • ★ ${taggedFilmScore.toFixed(1)}` : ''}
                               </p>
                             </div>
                           </div>
@@ -1397,7 +1399,7 @@ export const UserPage: React.FC = () => {
                                 taggedFilmPoster: (buzzFilm as any)?.posterUrl || (buzzFilm as any)?.poster,
                                 taggedFilmTitle: buzzFilm?.title,
                                 taggedFilmYear: buzzFilm?.year,
-                                taggedFilmScore: (buzzFilm as any)?.score || (buzzFilm as any)?.skorSotoy,
+                                taggedFilmScore: buzzFilm ? resolveFilmDisplayScore(buzzFilm).overall ?? undefined : undefined,
                                 taggedFilmGenres: (buzzFilm as any)?.genres,
                                 taggedArticleTitle: buzzArticle?.title,
                                 taggedArticleCover: (buzzArticle as any)?.coverImage,
@@ -1787,7 +1789,7 @@ export const UserPage: React.FC = () => {
                                 taggedFilmPoster: (buzzFilm as any)?.posterUrl || (buzzFilm as any)?.poster,
                                 taggedFilmTitle: buzzFilm?.title,
                                 taggedFilmYear: buzzFilm?.year,
-                                taggedFilmScore: (buzzFilm as any)?.score || (buzzFilm as any)?.skorSotoy,
+                                taggedFilmScore: buzzFilm ? resolveFilmDisplayScore(buzzFilm).overall ?? undefined : undefined,
                                 taggedFilmGenres: (buzzFilm as any)?.genres,
                                 taggedArticleTitle: buzzArticle?.title,
                                 taggedArticleCover: (buzzArticle as any)?.coverImage,
@@ -2021,6 +2023,7 @@ export const UserPage: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
                   {myWatchlistFilms.map(film => {
                     const isSelected = selectedFilmIds.includes(film.id);
+                    const displayScore = resolveFilmDisplayScore(film).overall;
 
                     return (
                       <div
@@ -2055,10 +2058,10 @@ export const UserPage: React.FC = () => {
                           <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-transparent to-transparent opacity-80" />
 
                           {/* Skor Sotoy Badge */}
-                          {(Number(film.criticsSkorSotoy) > 0 || Number(film.skorSotoy) > 0) && (
+                          {(displayScore !== null) && (
                             <div className="absolute top-2 left-2 bg-black/90 backdrop-blur-md px-1.5 py-0.5 rounded-lg border border-[#FFD000]/30 text-[#FFD000] text-[10px] font-black flex items-center gap-1 shadow-md">
                               <Star className="w-3 h-3 fill-current text-[#FFD000]" />
-                              <span>{film.criticsSkorSotoy ? film.criticsSkorSotoy.toFixed(1) : film.skorSotoy.toFixed(1)}</span>
+                              <span>{displayScore.toFixed(1)}</span>
                             </div>
                           )}
 

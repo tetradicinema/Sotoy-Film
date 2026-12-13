@@ -48,6 +48,7 @@ import { ArticleDetailSkeleton } from '../Skeletons';
 import { DEFAULT_AVATAR, DEFAULT_POSTER, DEFAULT_COVER } from '../../data/mockData';
 import { slugify } from '../../utils/slugify';
 import { buildArticlePath, buildFilmPath } from '../../utils/entityPaths';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 import { SmartLink } from '../Common/SmartLink';
 
 // Code-split the Tiptap content renderer so readers don't download the editor runtime
@@ -194,6 +195,7 @@ export const ArticleDetailPage: React.FC = () => {
 
   const [activeDiscussedFilmIndex, setActiveDiscussedFilmIndex] = useState(0);
   const discussedFilm = discussedFilms[activeDiscussedFilmIndex] || discussedFilms[0] || null;
+  const discussedFilmScore = discussedFilm ? resolveFilmDisplayScore(discussedFilm) : null;
 
   // One REST lookup only after context loading finished and prefetch missed.
   // `restAttemptedSlug` is intentionally not a dependency: setting it must not
@@ -647,9 +649,11 @@ export const ArticleDetailPage: React.FC = () => {
                       <Film className="w-10 h-10" />
                     </div>
                   )}
-                  <div className="absolute top-2 right-2 bg-black/85 backdrop-blur-md px-2 py-0.5 rounded-lg border border-[#FF2E7E]/40 text-[#FF2E7E] font-black text-xs">
-                    ★ {discussedFilm.skorSotoy.toFixed(1)}
-                  </div>
+                  {discussedFilmScore && discussedFilmScore.overall !== null && (
+                    <div className="absolute top-2 right-2 bg-black/85 backdrop-blur-md px-2 py-0.5 rounded-lg border border-[#FF2E7E]/40 text-[#FF2E7E] font-black text-xs">
+                      ★ {discussedFilmScore.overall.toFixed(1)}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -685,7 +689,11 @@ export const ArticleDetailPage: React.FC = () => {
                   <div>
                     <div className="text-[10px] text-slate-400 font-medium">Skor Komunitas Sotoy</div>
                     <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="text-lg font-medium text-[#FF2E7E]">★ {discussedFilm.skorSotoy.toFixed(1)}</span>
+                      <span className="text-lg font-medium text-[#FF2E7E]">
+                        {discussedFilmScore && discussedFilmScore.community !== null
+                          ? `★ ${discussedFilmScore.community.toFixed(1)}`
+                          : '—'}
+                      </span>
                       <span className="text-[11px] text-slate-400">/ 10.0 ({discussedFilm.totalVotes} ulasan)</span>
                     </div>
                   </div>
@@ -694,7 +702,9 @@ export const ArticleDetailPage: React.FC = () => {
                     <div className="text-[10px] text-slate-400 font-medium">Skor Si Paling Sotoy</div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="text-lg font-medium text-[#FF2E7E]">
-                        ★ {discussedFilm.criticsSkorSotoy ? discussedFilm.criticsSkorSotoy.toFixed(1) : discussedFilm.skorSotoy.toFixed(1)}
+                        {discussedFilmScore && discussedFilmScore.critic !== null
+                          ? `★ ${discussedFilmScore.critic.toFixed(1)}`
+                          : '—'}
                       </span>
                       <span className="text-[11px] text-slate-400">/ 10.0 (Critic Verified)</span>
                     </div>

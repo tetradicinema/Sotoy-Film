@@ -40,6 +40,7 @@ import { buildPersonPath } from '../../utils/personHelpers';
 import { PersonAvatar } from '../Common/PersonAvatar';
 import { DEFAULT_AVATAR, DEFAULT_POSTER, DEFAULT_COVER } from '../../data/mockData';
 import { resolveAuthor } from '../../utils/resolveAuthor';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 type SearchTab = 'all' | 'film' | 'article' | 'buzz' | 'user' | 'person';
 
@@ -619,13 +620,16 @@ export const SearchPage: React.FC = () => {
                             <div>
                               <div className="flex items-center justify-between gap-1">
                                 <span className="text-[11px] font-bold text-slate-400">{film.year}</span>
-                                {(Number(film.criticsSkorSotoy) > 0 || Number(film.skorSotoy) > 0) && (
-                                  <div className="flex items-center gap-1 bg-[#FF2E7E]/15 text-[#FF2E7E] border border-[#FF2E7E]/30 px-2 py-0.5 rounded-md font-mono text-xs font-black">
-                                    <Star className="w-3 h-3 fill-current" />
-                                    <span>{film.criticsSkorSotoy ? film.criticsSkorSotoy.toFixed(1) : film.skorSotoy.toFixed(1)}</span>
-                                    <span className="text-[9px] text-slate-300 font-bold">Critics</span>
-                                  </div>
-                                )}
+                                {(() => {
+                                  const displayScore = resolveFilmDisplayScore(film).overall;
+                                  return displayScore !== null ? (
+                                    <div className="flex items-center gap-1 bg-[#FF2E7E]/15 text-[#FF2E7E] border border-[#FF2E7E]/30 px-2 py-0.5 rounded-md font-mono text-xs font-black">
+                                      <Star className="w-3 h-3 fill-current" />
+                                      <span>{displayScore.toFixed(1)}</span>
+                                      <span className="text-[9px] text-slate-300 font-bold">Critics</span>
+                                    </div>
+                                  ) : null;
+                                })()}
                               </div>
                               <h3 className="font-bold text-sm sm:text-base text-white group-hover:text-[#FF2E7E] transition-colors line-clamp-2 mt-1">
                                 {film.title}
@@ -914,11 +918,15 @@ export const SearchPage: React.FC = () => {
                                 <div className="mt-2.5 inline-flex items-center gap-2 bg-slate-900/90 border border-slate-700/80 px-2.5 py-1 rounded-lg text-xs">
                                   <Film className="w-3.5 h-3.5 text-[#FF2E7E]" />
                                   <span className="font-semibold text-slate-200">{buzz.taggedFilm.title}</span>
-                                  {buzz.taggedFilm.skorSotoy !== undefined && (
-                                    <span className="text-[#FF2E7E] font-mono font-bold">
-                                      ★ {buzz.taggedFilm.skorSotoy.toFixed(1)}
-                                    </span>
-                                  )}
+                                  {(() => {
+                                    const taggedFilm = films.find(f => f.id === buzz.taggedFilm?.id) ?? buzz.taggedFilm;
+                                    const taggedScore = resolveFilmDisplayScore(taggedFilm).overall;
+                                    return taggedScore !== null ? (
+                                      <span className="text-[#FF2E7E] font-mono font-bold">
+                                        ★ {taggedScore.toFixed(1)}
+                                      </span>
+                                    ) : null;
+                                  })()}
                                 </div>
                               )}
 

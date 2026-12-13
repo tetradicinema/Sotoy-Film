@@ -47,6 +47,7 @@ import {
   mapShareLinkName,
   recordShareEvent,
 } from '../../utils/shareAnalytics';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 export interface ShareData {
   title: string;
@@ -1712,6 +1713,28 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
   const isPrivateCollection = isCollection && data?.collectionIsPublic === false;
   const posterUrl = data ? data.filmPoster || data.image || data.imageUrl || data.filmBackdrop : undefined;
   const currentUrl = data?.url || (typeof window !== 'undefined' ? window.location.href : '');
+  // Share cards must use the same combined score as the rest of the UI: the
+  // critic/citizen mean, the surviving side, or the stored base. Review shares
+  // are the exception: they keep the reviewer's own rating in the title/card.
+  const isReviewShare =
+    Boolean(data?.reviewerName) && (data?.type === 'film' || data?.type === 'review');
+  const resolvedFilmScore = React.useMemo(() => {
+    if (isReviewShare) return null;
+    const title = data?.taggedFilmTitle || data?.filmTitle;
+    if (!title) return null;
+    const film = films.find(entry => entry.title === title);
+    return film ? resolveFilmDisplayScore(film).overall : null;
+  }, [data, films, isReviewShare]);
+  const buzzCardInput = React.useMemo(
+    () =>
+      data
+        ? buildBuzzCardInput({
+            ...data,
+            taggedFilmScore: resolvedFilmScore ?? data.taggedFilmScore,
+          })
+        : null,
+    [data, resolvedFilmScore]
+  );
   // App user ids are Firebase auth UIDs; guests do not contribute a uid.
   const currentShareUid = isLoggedIn ? currentUser?.id : undefined;
   const collectionStoryItems = React.useMemo(
@@ -2068,7 +2091,9 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     isCollection && Boolean(data?.collectionId) && currentUser?.id === data?.collectionOwnerId;
 
   const rawDisplayScore = data
-    ? typeof data.rating === 'number'
+    ? data.type === 'film' && resolvedFilmScore !== null
+      ? resolvedFilmScore
+      : typeof data.rating === 'number'
       ? data.rating
       : typeof data.skorSotoy === 'number'
       ? data.skorSotoy
@@ -2091,7 +2116,8 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
 
     const generateBuzzPreview = async () => {
       try {
-        const buzzInput = buildBuzzCardInput(data);
+        const buzzInput = buzzCardInput;
+        if (!buzzInput) return;
 
         const canvas = await renderBuzzStoryCanvas(buzzInput, {
           loadImage: loadCanvasImage,
@@ -2118,7 +2144,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, data, activeTab, igFormat]);
+  }, [isOpen, data, activeTab, igFormat, buzzCardInput]);
 
   // On-screen preview generator for the Article story/feed canvas. The preview
   // is an <img> of the exact canvas used for the download, so the two match.
@@ -2263,7 +2289,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
         let canvas = buzzCanvasRef.current;
         if (!canvas || canvas.height !== expectedBuzzHeight) {
           canvas = await renderBuzzStoryCanvas(
-            buildBuzzCardInput(data),
+            buzzCardInput ?? buildBuzzCardInput(data),
             {
               loadImage: loadCanvasImage,
               onPhotoLoadFailed: () => {

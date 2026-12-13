@@ -5,6 +5,7 @@ import { FilmItem } from '../../types';
 import { getFilmGenreList } from '../../utils/filmGenres';
 import { buildFilmPath } from '../../utils/entityPaths';
 import { SmartLink } from '../Common/SmartLink';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 interface WatchNextFeaturedPickProps {
   film: FilmItem;
@@ -37,10 +38,10 @@ export const WatchNextFeaturedPick: React.FC<WatchNextFeaturedPickProps> = ({
   onView,
   onAnother,
 }) => {
-  const score = Number(film.skorSotoy);
+  const score = resolveFilmDisplayScore(film).overall;
   const genres = getFilmGenreList(film).slice(0, 3).join(' / ');
   const details = [
-    Number.isFinite(score) && score > 0 ? score.toFixed(1) : '',
+    score !== null ? score.toFixed(1) : '',
     film.year ? String(film.year) : '',
     film.duration?.trim() || '',
     genres,

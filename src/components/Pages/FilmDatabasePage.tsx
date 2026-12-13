@@ -23,7 +23,7 @@ import { AdBannerSlot } from '../Common/AdBannerSlot';
 import { formatRelativeTime, formatFullDateTime } from '../../utils/formatRelativeTime';
 import { FilmCardSkeleton } from '../Skeletons';
 import { getRoleLeaderboard, LeaderboardPeriod } from '../../utils/leaderboard';
-import { isCriticRole } from '../../utils/filmRatings';
+import { isCriticRole, resolveFilmDisplayScore } from '../../utils/filmRatings';
 import { LeaderboardCard, LeaderboardPeriodTabs } from '../Common/LeaderboardCard';
 import {
   buildFilmDbSections,
@@ -197,7 +197,7 @@ export const FilmDatabasePage: React.FC = () => {
     if (!matchesGenre(f, selectedGenre)) return false;
     if (!filmMatchesCountry(f, selectedCountry)) return false;
     if (!filmMatchesYear(f, selectedYear)) return false;
-    if (ratingFilter > 0 && f.skorSotoy < ratingFilter) return false;
+    if (ratingFilter > 0 && (resolveFilmDisplayScore(f).overall ?? 0) < ratingFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       return (
@@ -214,8 +214,8 @@ export const FilmDatabasePage: React.FC = () => {
   // Sorted search results - prioritize Critics Score
   const sortedSearchResults = [...searchResults].sort((a, b) => {
     if (sortBy === 'rating') {
-      const aScore = a.criticsSkorSotoy || a.skorSotoy;
-      const bScore = b.criticsSkorSotoy || b.skorSotoy;
+      const aScore = resolveFilmDisplayScore(a).overall ?? 0;
+      const bScore = resolveFilmDisplayScore(b).overall ?? 0;
       return bScore - aScore;
     }
     if (sortBy === 'votes') return compareFilmsByVotesThenScore(a, b);
@@ -903,6 +903,7 @@ export const FilmDatabasePage: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
                   {sortedSearchResults.slice(0, visibleCount).map(film => {
                     const inWatchlist = isItemInAnyCollection(film.id, 'film');
+                    const displayScore = resolveFilmDisplayScore(film).overall;
 
                     return (
                       <article
@@ -919,10 +920,10 @@ export const FilmDatabasePage: React.FC = () => {
                           />
 
                           {/* Rating Badge */}
-                          {(Number(film.criticsSkorSotoy) > 0 || Number(film.skorSotoy) > 0) && (
+                          {(displayScore !== null) && (
                             <div className="absolute top-2 left-2 bg-black/90 backdrop-blur-md px-2 py-0.5 rounded-lg border border-[#FFD000]/30 text-[#FFD000] text-[11px] font-black flex items-center gap-1 shadow-md">
                               <Star className="w-3 h-3 fill-current text-[#FFD000]" />
-                              <span>{film.criticsSkorSotoy ? film.criticsSkorSotoy.toFixed(1) : film.skorSotoy.toFixed(1)}</span>
+                              <span>{displayScore.toFixed(1)}</span>
                             </div>
                           )}
 

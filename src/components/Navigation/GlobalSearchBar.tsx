@@ -31,6 +31,7 @@ import { searchTmdbFilms, TmdbSearchResultItem, searchTmdbPeople, TmdbPersonSear
 import { DEFAULT_AVATAR, DEFAULT_POSTER, DEFAULT_COVER } from '../../data/mockData';
 import { resolveAuthor } from '../../utils/resolveAuthor';
 import { articleMatchesSearch } from '../../utils/articleSearchMatch';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 interface GlobalSearchBarProps {
   isMobile?: boolean;
@@ -335,13 +336,14 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
       )
       .slice(0, 4)
       .forEach(data => {
+        const displayScore = resolveFilmDisplayScore(data).overall;
         suggestions.push({
           id: data.id,
           title: data.title,
           type: 'film',
           subtitle: `${data.year} • Dir. ${data.director}`,
           // Real TMDB-derived score only: never a fabricated fallback number.
-          extra: Number(data.skorSotoy) > 0 ? `★ ${Number(data.skorSotoy).toFixed(1)}` : undefined,
+          extra: displayScore !== null ? `★ ${displayScore.toFixed(1)}` : undefined,
         });
       });
 
@@ -497,7 +499,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
         if (aStarts && !bStarts) return -1;
         if (!aStarts && bStarts) return 1;
 
-        return b.skorSotoy - a.skorSotoy;
+        return (resolveFilmDisplayScore(b).overall ?? 0) - (resolveFilmDisplayScore(a).overall ?? 0);
       });
 
     // 2. Filter Articles
@@ -1138,6 +1140,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
                         const isSelected =
                           visibleFlattenedList[selectedIndex]?.type === 'film' &&
                           visibleFlattenedList[selectedIndex]?.data.id === film.id;
+                        const displayScore = resolveFilmDisplayScore(film).overall;
 
                         return (
                           <div
@@ -1177,10 +1180,12 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
                               </div>
 
                               <div className="flex items-center gap-2 mt-1">
-                                <span className="text-[10px] font-medium text-[#FF2E7E] flex items-center gap-0.5">
-                                  <Star className="w-3 h-3 fill-current" />
-                                  <span>{film.skorSotoy.toFixed(1)}</span>
-                                </span>
+                                {displayScore !== null && (
+                                  <span className="text-[10px] font-medium text-[#FF2E7E] flex items-center gap-0.5">
+                                    <Star className="w-3 h-3 fill-current" />
+                                    <span>{displayScore.toFixed(1)}</span>
+                                  </span>
+                                )}
                                 <span className="text-[10px] text-slate-500">
                                   {film.genres.slice(0, 2).join(', ')}
                                 </span>

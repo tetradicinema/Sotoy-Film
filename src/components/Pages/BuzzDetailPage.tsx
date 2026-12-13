@@ -37,6 +37,7 @@ import { BuzzReply } from '../../types';
 import { formatRelativeTime, formatFullDateTime } from '../../utils/formatRelativeTime';
 import { BuzzImageAttachment } from '../Buzz/BuzzImageAttachment';
 import { resolveAuthor } from '../../utils/resolveAuthor';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 export const BuzzDetailPage: React.FC = () => {
   const {
@@ -146,6 +147,7 @@ export const BuzzDetailPage: React.FC = () => {
   const postFilm = buzz.taggedFilm
     ? films.find(f => f.id === buzz.taggedFilm?.id) || buzz.taggedFilm
     : null;
+  const postFilmScore = postFilm ? resolveFilmDisplayScore(postFilm).overall : null;
   const postArticle = buzz.taggedArticle
     ? articles.find(a => a.id === buzz.taggedArticle?.id) || buzz.taggedArticle
     : null;
@@ -209,7 +211,7 @@ export const BuzzDetailPage: React.FC = () => {
       taggedFilmPoster: (postFilm as any)?.posterUrl || (postFilm as any)?.poster || undefined,
       taggedFilmTitle: postFilm?.title,
       taggedFilmYear: postFilm?.year,
-      taggedFilmScore: (postFilm as any)?.score || (postFilm as any)?.skorSotoy || undefined,
+      taggedFilmScore: postFilmScore ?? undefined,
       taggedFilmGenres: (postFilm as any)?.genres || undefined,
       taggedArticleTitle: postArticle?.title,
       taggedArticleCover: (postArticle as any)?.coverImage,
@@ -472,11 +474,13 @@ export const BuzzDetailPage: React.FC = () => {
                         {(postFilm as any).genres.join(', ')}
                       </p>
                     )}
-                    <div className="flex items-center gap-2 pt-1 text-xs text-[#FF2E7E] font-medium">
-                      <Star className="w-3.5 h-3.5 fill-current" />
-                      <span>{'skorSotoy' in postFilm ? (postFilm as any).skorSotoy.toFixed(1) : '9.8'}</span>
-                      <span className="text-[10px] text-slate-500 font-normal">• Skor Sotoy</span>
-                    </div>
+                    {postFilmScore !== null && (
+                      <div className="flex items-center gap-2 pt-1 text-xs text-[#FF2E7E] font-medium">
+                        <Star className="w-3.5 h-3.5 fill-current" />
+                        <span>{postFilmScore.toFixed(1)}</span>
+                        <span className="text-[10px] text-slate-500 font-normal">• Skor Sotoy</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 

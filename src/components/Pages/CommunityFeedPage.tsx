@@ -55,6 +55,7 @@ import { isAllowedImageType, compressBuzzImage } from '../../utils/imageCompress
 import { BuzzImageAttachment } from '../Buzz/BuzzImageAttachment';
 import { BuzzFeedSkeleton } from '../Skeletons';
 import { resolveAuthor } from '../../utils/resolveAuthor';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 // ==========================================
 // FEED RANKING WEIGHT CONSTANTS
@@ -602,7 +603,7 @@ export const CommunityFeedPage: React.FC = () => {
       taggedFilmPoster: (postFilm as any)?.posterUrl || (postFilm as any)?.poster || undefined,
       taggedFilmTitle: postFilm?.title,
       taggedFilmYear: postFilm?.year,
-      taggedFilmScore: (postFilm as any)?.score || (postFilm as any)?.skorSotoy || undefined,
+      taggedFilmScore: postFilm ? resolveFilmDisplayScore(postFilm).overall ?? undefined : undefined,
       taggedFilmGenres: (postFilm as any)?.genres || undefined,
       taggedArticleTitle: postArticle?.title,
       taggedArticleCover: (postArticle as any)?.coverImage,
@@ -787,7 +788,10 @@ export const CommunityFeedPage: React.FC = () => {
                         <h4 className="text-white font-bold text-xs truncate">{selectedFilm.title}</h4>
                       </div>
                       <p className="text-[11px] text-slate-400 truncate">
-                        {selectedFilm.year} • ★ {selectedFilm.skorSotoy.toFixed(1)}
+                        {selectedFilm.year}{(() => {
+                          const score = resolveFilmDisplayScore(selectedFilm).overall;
+                          return score !== null ? ` • ★ ${score.toFixed(1)}` : '';
+                        })()}
                       </p>
                     </div>
                   </div>
@@ -991,7 +995,12 @@ export const CommunityFeedPage: React.FC = () => {
                                 <div className="min-w-0 flex-1">
                                   <h5 className="font-bold text-xs text-white truncate">{f.title}</h5>
                                   <p className="text-[11px] text-slate-400 truncate">{f.year} • {f.genres.join(', ')}</p>
-                                  <span className="text-[10px] text-[#FF2E7E] font-medium">★ {f.skorSotoy.toFixed(1)}</span>
+                                  {(() => {
+                                    const score = resolveFilmDisplayScore(f).overall;
+                                    return score !== null ? (
+                                      <span className="text-[10px] text-[#FF2E7E] font-medium">★ {score.toFixed(1)}</span>
+                                    ) : null;
+                                  })()}
                                 </div>
                               </div>
                             ))
@@ -1124,6 +1133,7 @@ export const CommunityFeedPage: React.FC = () => {
               const postFilm = post.taggedFilm
                 ? films.find(f => f.id === post.taggedFilm?.id) || post.taggedFilm
                 : null;
+              const postFilmScore = postFilm ? resolveFilmDisplayScore(postFilm).overall : null;
 
               // Find full article details if tagged
               const postArticle = post.taggedArticle
@@ -1362,15 +1372,15 @@ export const CommunityFeedPage: React.FC = () => {
                           </p>
                         )}
 
-                        <div className="flex items-center gap-2 pt-0.5">
-                          <div className="text-[11px] text-[#FF2E7E] font-black flex items-center gap-1">
-                            <Star className="w-3 h-3 fill-current" />
-                            <span>
-                              {'skorSotoy' in postFilm ? (postFilm as any).skorSotoy.toFixed(1) : '4.9'}
-                            </span>
+                        {postFilmScore !== null && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <div className="text-[11px] text-[#FF2E7E] font-black flex items-center gap-1">
+                              <Star className="w-3 h-3 fill-current" />
+                              <span>{postFilmScore.toFixed(1)}</span>
+                            </div>
+                            <span className="text-[10px] text-slate-500">• Skor Sotoy</span>
                           </div>
-                          <span className="text-[10px] text-slate-500">• Skor Sotoy</span>
-                        </div>
+                        )}
                       </div>
                     </div>
 

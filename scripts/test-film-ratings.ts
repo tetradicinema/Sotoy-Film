@@ -418,6 +418,30 @@ const runTests = () => {
     'display: explicit scoreScale 5 is normalized to 10 before averaging'
   );
 
+  // ---------------------------------------------------------------------------
+  // resolveFilmDisplayScore: combined critic + citizen mean and one-sided data
+  // ---------------------------------------------------------------------------
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 7.0, totalVotes: 1, criticsSkorSotoy: 7.6, criticVotes: 4, scoreScale: 10 }),
+    display(7.3, 7.6, 7.0, 4, 1),
+    'display: critic 7.6 (4 votes) + citizen 7.0 (1 vote) averages to 7.3'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 0, totalVotes: 0, criticsSkorSotoy: 7.6, criticVotes: 4, scoreScale: 10 }),
+    display(7.6, 7.6, null, 4, 0),
+    'display: only critics shows the critic score'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 7.0, totalVotes: 1, criticsSkorSotoy: 0, criticVotes: 0, scoreScale: 10 }),
+    display(7.0, null, 7.0, 0, 1),
+    'display: only citizens shows the community score'
+  );
+  assertEquals(
+    resolveFilmDisplayScore({ skorSotoy: 7.3, totalVotes: 0, criticsSkorSotoy: 0, criticVotes: 0, scoreScale: 10 }),
+    display(7.3, null, null, 0, 0),
+    'display: no votes keeps the stored base score'
+  );
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 };

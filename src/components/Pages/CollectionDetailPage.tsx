@@ -47,6 +47,7 @@ import {
   validateCollectionDetails,
 } from '../../utils/collectionHelpers';
 import { getWallLayout } from '../../utils/collectionShareLayout';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 import {
   resolveCollectionAvailability,
   type CollectionSnapshotData,
@@ -936,7 +937,7 @@ export const CollectionDetailPage: React.FC = () => {
                     const film = films.find((candidate) => candidate.id === item.itemId);
                     if (!film) return null;
 
-                    const rating = film.criticsSkorSotoy || film.skorSotoy || 0;
+                    const rating = resolveFilmDisplayScore(film).overall;
                     const synopsis =
                       film.synopsis || (film as { kurasiRedaksi?: string }).kurasiRedaksi || '';
 
@@ -984,11 +985,13 @@ export const CollectionDetailPage: React.FC = () => {
                                 <span>{film.year}</span>
                                 <span className="text-slate-600">•</span>
                                 <span className="uppercase">{formatFilmType(film.type)}</span>
-                                <span className="ml-auto inline-flex items-center gap-1 text-[#FFD000]">
-                                  <Star className="w-3 h-3 fill-current" />
-                                  <span>{rating.toFixed(1)}</span>
-                                  <span className="text-slate-500 font-black">Sotoy</span>
-                                </span>
+                                {rating !== null && (
+                                  <span className="ml-auto inline-flex items-center gap-1 text-[#FFD000]">
+                                    <Star className="w-3 h-3 fill-current" />
+                                    <span>{rating.toFixed(1)}</span>
+                                    <span className="text-slate-500 font-black">Sotoy</span>
+                                  </span>
+                                )}
                               </div>
 
                               <p className="text-slate-400 text-xs leading-relaxed line-clamp-1">

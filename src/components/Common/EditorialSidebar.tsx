@@ -28,6 +28,7 @@ import { DEFAULT_AVATAR, DEFAULT_COVER } from '../../data/mockData';
 import { HomeSidebarWidgetKey } from '../../types';
 import { resolveSidebarWidgetOrder } from '../../utils/homepageConfigHelper';
 import { resolveAuthor } from '../../utils/resolveAuthor';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 // Leaderboard widgets are deferred so motion/react is not part of the initial bundle.
 // Both lazy components share the same dynamically-imported module (one chunk).
@@ -370,6 +371,7 @@ export const EditorialSidebar: React.FC<EditorialSidebarProps> = ({ currentArtic
                       <button
                         onClick={() => {
                           const postFilm = post.taggedFilm ? films.find(f => f.id === post.taggedFilm?.id) || post.taggedFilm : null;
+                          const postFilmScore = postFilm ? resolveFilmDisplayScore(postFilm).overall : null;
                           const postArticle = post.taggedArticle ? articles.find(a => a.id === post.taggedArticle?.id) || post.taggedArticle : null;
                           const authorHandle = (resolvedAuthor.handle || post.author.handle).startsWith('@')
                             ? (resolvedAuthor.handle || post.author.handle)
@@ -392,7 +394,7 @@ export const EditorialSidebar: React.FC<EditorialSidebarProps> = ({ currentArtic
                             taggedFilmPoster: (postFilm as any)?.posterUrl || (postFilm as any)?.poster,
                             taggedFilmTitle: postFilm?.title,
                             taggedFilmYear: postFilm?.year,
-                            taggedFilmScore: (postFilm as any)?.score || (postFilm as any)?.skorSotoy,
+                            taggedFilmScore: postFilmScore ?? undefined,
                             taggedFilmGenres: (postFilm as any)?.genres,
                             taggedArticleTitle: postArticle?.title,
                             taggedArticleCover: (postArticle as any)?.coverImage,

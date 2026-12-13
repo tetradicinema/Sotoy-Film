@@ -18,6 +18,7 @@ import { SmartLink } from '../Common/SmartLink';
 import { resolveConfigArticles } from '../../utils/homepageConfigHelper';
 import { getHeroToWatch } from '../../utils/filmSections';
 import { markHeroImageSettled } from '../../utils/heroImageSignal';
+import { resolveFilmDisplayScore } from '../../utils/filmRatings';
 
 const FILM_TYPE_LABELS: Record<string, string> = {
   movie: 'Movie',
@@ -795,14 +796,17 @@ export const HeroSection: React.FC = () => {
                                 </>
                               )}
                             </div>
-                            {Number(film.skorSotoy) > 0 && (
-                              <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
-                                <Star className="w-2.5 h-2.5 fill-[#FFD000] text-[#FFD000]" />
-                                <span className="font-mono tabular-nums text-slate-300">
-                                  {film.skorSotoy.toFixed(1)}
-                                </span>
-                              </div>
-                            )}
+                            {(() => {
+                              const displayScore = resolveFilmDisplayScore(film).overall;
+                              return displayScore !== null ? (
+                                <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
+                                  <Star className="w-2.5 h-2.5 fill-[#FFD000] text-[#FFD000]" />
+                                  <span className="font-mono tabular-nums text-slate-300">
+                                    {displayScore.toFixed(1)}
+                                  </span>
+                                </div>
+                              ) : null;
+                            })()}
                           </div>
 
                           <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-white transition-transform group-hover:translate-x-0.5 shrink-0" />
