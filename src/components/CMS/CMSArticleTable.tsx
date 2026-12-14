@@ -23,6 +23,7 @@ import { RoleBadge } from '../Common/RoleBadge';
 import { RichTextEditor } from './RichTextEditor';
 import { normalizeArticleCategory } from '../../utils/articleCategory';
 import { normalizeSlugInput } from '../../utils/slugify';
+import { formatCmsArticleDate, sortCmsArticles } from '../../utils/cmsArticleSort';
 
 const SUBCATEGORIES_BY_CAT: Record<MainCategory, { value: SubCategory; label: string }[]> = {
   movies: [
@@ -168,7 +169,7 @@ export const CMSArticleTable: React.FC<CMSArticleTableProps> = ({ mode = 'auto' 
 
   // Apply search & toolbar filters
   const filteredArticles = useMemo(() => {
-    return scopedArticles.filter(article => {
+    const filtered = scopedArticles.filter(article => {
       // 1. Status Tab filter
       if (statusFilter === 'published') {
         const isPub = article.status === 'published' || (!article.status && article.status !== 'draft' && article.status !== 'trash' && article.status !== 'scheduled');
@@ -207,6 +208,8 @@ export const CMSArticleTable: React.FC<CMSArticleTableProps> = ({ mode = 'auto' 
 
       return true;
     });
+    // Drafts stay on top, newest edit first; published order is unchanged.
+    return sortCmsArticles(filtered);
   }, [scopedArticles, statusFilter, categoryFilter, authorFilter, searchQuery, isAdminView]);
 
   // Bulk selections
@@ -982,9 +985,17 @@ export const CMSArticleTable: React.FC<CMSArticleTableProps> = ({ mode = 'auto' 
 
                       {/* Tanggal */}
                       <td className="py-3.5 px-4 text-right text-slate-400 font-medium whitespace-nowrap">
-                        <div>{article.publishedAt || '17 Sep 2026'}</div>
+                        <div>
+                          {article.status === 'draft'
+                            ? formatCmsArticleDate(article.updatedAt || article.createdAt) || 'Draf'
+                            : article.publishedAt || '17 Sep 2026'}
+                        </div>
                         <div className="text-[9px] text-slate-500">
-                          {article.status === 'scheduled' ? 'Dijadwalkan' : 'Diterbitkan'}
+                          {article.status === 'scheduled'
+                            ? 'Dijadwalkan'
+                            : article.status === 'draft'
+                            ? 'Diperbarui'
+                            : 'Diterbitkan'}
                         </div>
                       </td>
                     </tr>

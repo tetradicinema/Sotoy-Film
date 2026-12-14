@@ -47,6 +47,7 @@ import { isArticleCounted } from '../utils/categoryIndexing';
 import { resolveArticleDates } from '../utils/articleDates';
 import { getCollectionItemKey, reorderByKeys } from '../utils/collectionHelpers';
 import { useRestDataFallback, mergeArticleCollections } from '../hooks/useRestDataFallback';
+import { mergeCmsRefreshArticles } from '../utils/cmsArticleSort';
 import { readSeoLists } from '../utils/seoPrefetch';
 import type { SeoListsPayload } from '../utils/seoPrefetch';
 import { normalizeRestArticle, normalizeRestFilm } from '../utils/firestoreRestClient';
@@ -1408,8 +1409,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setArticles(prev => mergeArticleCollections(prev, featuredArticles));
       } else if (mainResult) {
         // Replace the public list with the newest window, then merge featured
-        // documents by id so old featured entries stay resolvable.
-        setArticles(mergeArticleCollections(mainResult.fetched, featuredArticles));
+        // documents by id so old featured entries stay resolvable. Draft and
+        // scheduled rows already loaded by the CMS must survive the replace;
+        // stale published rows must not.
+        setArticles(prev =>
+          mergeCmsRefreshArticles(
+            mergeArticleCollections(mainResult.fetched, featuredArticles),
+            prev
+          )
+        );
       } else {
         setArticles(prev => mergeArticleCollections(prev, featuredArticles));
       }
@@ -1491,9 +1499,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  // Drafts are always needed by the CMS, even when their document id falls
+  // outside the first `orderBy(documentId())` page. The public window uses
+  // `orderBy('publishedAtTimestamp')`, which omits drafts entirely, so the CMS
+  // asks for them directly. Writers read only their own drafts (matching the
+  // client-side CMS scoping); admins read every draft.
+  const loadCmsDrafts = useCallback(async (): Promise<void> => {
+    if (!currentUser?.id || currentUser.id === 'guest') return;
+    const canReadAllDrafts = currentUser.role === 'admin' || isUserAdmin(currentUser);
+    try {
+      const constraints: any[] = [where('status', '==', 'draft')];
+      if (!canReadAllDrafts) {
+        constraints.push(where('authorId', '==', currentUser.id));
+      }
+      const snapshot = await getDocs(query(collection(db, 'articles'), ...constraints));
+      if (snapshot.empty) return;
+
+      const draftMap = new Map<string, Article>();
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data() as Article;
+        const id = data.id || docSnap.id;
+        if (id) {
+          draftMap.set(id, {
+            ...data,
+            id,
+            category: normalizeArticleCategory(data.category) as MainCategory,
+          });
+        }
+      });
+
+      if (draftMap.size > 0) {
+        setArticles(prev => mergeArticleCollections(prev, Array.from(draftMap.values())));
+      }
+    } catch (err: any) {
+      console.warn('[Firestore] CMS draft fetch notice:', err?.message || err);
+    }
+  }, [currentUser?.id, currentUser?.role]);
+
   const loadAllArticlesForCms = useCallback(
-    () => fetchCmsArticlePage(true),
-    [fetchCmsArticlePage]
+    async (): Promise<void> => {
+      // The paged walk covers the whole collection; the drafts read guarantees
+      // every draft is present even when its id sorts past the first page.
+      await Promise.all([fetchCmsArticlePage(true), loadCmsDrafts()]);
+    },
+    [fetchCmsArticlePage, loadCmsDrafts]
   );
 
   const loadMoreCmsArticles = useCallback(
@@ -5258,6 +5307,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Remove any undefined properties which crash Firestore setDoc
       const sanitizedArticle = JSON.parse(JSON.stringify(created));
       await setDoc(doc(db, 'articles', articleId), sanitizedArticle);
+      // Make the new document visible immediately (the published window never
+      // returns drafts), so a save is reflected in the CMS without a reload.
+      setArticles(prev => mergeArticleCollections(prev, [created]));
       refreshArticles();
       const toastMsg = status === 'draft' 
         ? 'Draf artikel berhasil disimpan!' 
@@ -5333,8 +5385,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const sanitizedUpdates = JSON.parse(JSON.stringify(updatesToSave));
       console.log('[Article] Updating document:', id, sanitizedUpdates);
       await updateDoc(doc(db, 'articles', id), sanitizedUpdates);
+      // Update the loaded row, or append it when the save target was never
+      // loaded (a draft outside the first CMS page). Mapping alone used to
+      // drop the save result.
+      const applyUpdatedArticle = (prev: Article[]): Article[] => {
+        if (prev.some(article => article.id === id)) {
+          return prev.map(article => (article.id === id ? { ...article, ...updatesToSave } : article));
+        }
+        const base = (targetArticle ?? {}) as Partial<Article>;
+        return [...prev, { ...base, ...updatesToSave, id } as Article];
+      };
       if (!options?.silent) {
-        setArticles(prev => prev.map(a => a.id === id ? { ...a, ...updatesToSave } : a));
+        setArticles(applyUpdatedArticle);
         refreshArticles();
         const toastMsg = updatedFields.status === 'draft'
           ? 'Draf artikel berhasil disimpan!'
@@ -5343,7 +5405,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : 'Artikel berhasil diperbarui!';
         showToast(toastMsg, 'success');
       } else {
-        setArticles(prev => prev.map(a => a.id === id ? { ...a, ...updatesToSave } : a));
+        setArticles(applyUpdatedArticle);
       }
       return true;
     } catch (error: any) {
