@@ -1,4 +1,4 @@
-import { getEmbedIframe, getSafeEmbedLink } from '../src/lib/embeds.js';
+import { getEmbedIframe, getSafeEmbedLink, parseEmbedUrl } from '../src/lib/embeds.js';
 
 const iframeTests = [
   {
@@ -24,8 +24,8 @@ const iframeTests = [
     data: { provider: 'instagram', url: 'https://www.instagram.com/p/C6q0XYZ123/', id: 'C6q0XYZ123', kind: 'post' },
     checks: [
       (r: any) => r !== null,
-      (r: any) => r.src === 'https://www.instagram.com/p/C6q0XYZ123/embed/',
-      (r: any) => r.height === 620,
+      (r: any) => r.src === 'https://www.instagram.com/p/C6q0XYZ123/embed/captioned/',
+      (r: any) => r.height === 900,
       (r: any) => r.maxWidth === 540,
     ],
   },
@@ -34,7 +34,8 @@ const iframeTests = [
     data: { provider: 'instagram', url: 'https://www.instagram.com/reel/C8qXYZreel/', id: 'C8qXYZreel', kind: 'reel' },
     checks: [
       (r: any) => r !== null,
-      (r: any) => r.src === 'https://www.instagram.com/reel/C8qXYZreel/embed/',
+      (r: any) => r.src === 'https://www.instagram.com/reel/C8qXYZreel/embed/captioned/',
+      (r: any) => r.height === 900,
     ],
   },
   {
@@ -42,7 +43,21 @@ const iframeTests = [
     data: { provider: 'instagram', url: 'https://instagram.com/tv/B8qXYZtv999/', id: 'B8qXYZtv999' },
     checks: [
       (r: any) => r !== null,
-      (r: any) => r.src === 'https://www.instagram.com/tv/B8qXYZtv999/embed/',
+      (r: any) => r.src === 'https://www.instagram.com/tv/B8qXYZtv999/embed/captioned/',
+      (r: any) => r.height === 900,
+    ],
+  },
+  {
+    name: 'Instagram embed and captioned embed URLs normalize to the same post',
+    data: { provider: 'instagram', url: 'https://www.instagram.com/p/C6q0XYZ123/', id: 'C6q0XYZ123', kind: 'post' },
+    checks: [
+      () =>
+        parseEmbedUrl('https://www.instagram.com/p/C6q0XYZ123/embed/')?.url ===
+        'https://www.instagram.com/p/C6q0XYZ123/',
+      () =>
+        parseEmbedUrl('https://www.instagram.com/p/C6q0XYZ123/embed/captioned/')?.url ===
+        'https://www.instagram.com/p/C6q0XYZ123/',
+      (r: any) => r !== null && r.src === 'https://www.instagram.com/p/C6q0XYZ123/embed/captioned/',
     ],
   },
   {
@@ -53,7 +68,7 @@ const iframeTests = [
       (r: any) => r.src.startsWith('https://platform.twitter.com/embed/Tweet.html?id=1846574920192837465'),
       (r: any) => r.src.includes('dnt=true'),
       (r: any) => r.src.includes('theme=dark'),
-      (r: any) => r.height === 500,
+      (r: any) => r.height === 650,
       (r: any) => r.maxWidth === 550,
     ],
   },

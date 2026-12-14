@@ -55,6 +55,13 @@ export const SocialEmbedNode = Node.create<SocialEmbedOptions>({
         parseHTML: (element) => element.getAttribute('data-kind'),
         renderHTML: (attributes) => (attributes.kind ? { 'data-kind': attributes.kind } : {}),
       },
+      user: {
+        // Optional: older nodes have no data-user, so they parse as null and
+        // re-render without the attribute (their markup is left unchanged).
+        default: null,
+        parseHTML: (element) => element.getAttribute('data-user') || null,
+        renderHTML: (attributes) => (attributes.user ? { 'data-user': attributes.user } : {}),
+      },
       caption: {
         default: '',
         parseHTML: (element) => element.getAttribute('data-caption') || '',

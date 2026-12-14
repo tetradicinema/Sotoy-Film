@@ -78,7 +78,7 @@ export const SocialEmbed: React.FC<SocialEmbedProps> = ({
     return () => clearTimeout(t);
   }, [shouldLoad]);
 
-  const iframeStyle = iframe && iframe.aspect ? { aspectRatio: iframe.aspect } : iframe && iframe.height ? { height: iframe.height } : undefined;
+  const iframeStyle = iframe && iframe.aspect ? { aspectRatio: iframe.aspect } : iframe && iframe.height ? { minHeight: iframe.height } : undefined;
   const maxW = iframe ? iframe.maxWidth : 550;
 
   if (provider === 'threads' || !iframe) {
@@ -97,9 +97,9 @@ export const SocialEmbed: React.FC<SocialEmbedProps> = ({
   }
 
   return (
-    <figure ref={containerRef} className="my-8 mx-auto w-full overflow-hidden" style={{ maxWidth: maxW }}>
+    <figure ref={containerRef} className="my-8 mx-auto w-full" style={{ maxWidth: maxW }}>
       <div
-        className={`relative rounded-2xl overflow-hidden border border-slate-800 bg-black shadow-2xl ${provider === 'youtube' && kind === 'shorts' ? 'aspect-[9/16] max-w-[360px] mx-auto' : ''}`}
+        className={`relative rounded-2xl border border-slate-800 bg-black shadow-2xl ${provider === 'youtube' && kind === 'shorts' ? 'aspect-[9/16] max-w-[360px] mx-auto' : ''}`}
         style={provider === 'youtube' && kind === 'shorts' ? undefined : iframeStyle}
       >
         {!loaded && !timedOut && shouldLoad && (
@@ -113,6 +113,7 @@ export const SocialEmbed: React.FC<SocialEmbedProps> = ({
             src={iframe.src}
             title={caption || `${providerName} embed ${id}`}
             className="w-full h-full border-0"
+            style={iframeStyle}
             sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation"
             referrerPolicy="strict-origin-when-cross-origin"
             loading="lazy"

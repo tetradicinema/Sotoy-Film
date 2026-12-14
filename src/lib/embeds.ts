@@ -284,21 +284,21 @@ export function getEmbedIframe(data: EmbedData): { src: string; aspect?: string;
         const rawSeg = segMatch[1];
         if (rawSeg === 'reel' || rawSeg === 'reels') {
           return {
-            src: `https://www.instagram.com/reel/${id}/embed/`,
-            height: 620,
+            src: `https://www.instagram.com/reel/${id}/embed/captioned/`,
+            height: 900,
             maxWidth: 540,
           };
         }
         if (rawSeg === 'tv') {
           return {
-            src: `https://www.instagram.com/tv/${id}/embed/`,
-            height: 620,
+            src: `https://www.instagram.com/tv/${id}/embed/captioned/`,
+            height: 900,
             maxWidth: 540,
           };
         }
         return {
-          src: `https://www.instagram.com/p/${id}/embed/`,
-          height: 620,
+          src: `https://www.instagram.com/p/${id}/embed/captioned/`,
+          height: 900,
           maxWidth: 540,
         };
       } catch {
@@ -312,7 +312,7 @@ export function getEmbedIframe(data: EmbedData): { src: string; aspect?: string;
       }
       return {
         src: `https://platform.twitter.com/embed/Tweet.html?id=${id}&dnt=true&theme=dark`,
-        height: 500,
+        height: 650,
         maxWidth: 550,
       };
     }
