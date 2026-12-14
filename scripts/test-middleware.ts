@@ -2619,6 +2619,81 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     );
   }
 
+  // Tiptap atom nodes: embeds and images keep a crawlable text fallback
+  {
+    const atomBody = (content: any[]) =>
+      buildArticleBodyHtml({
+        title: 'Atom Node Article',
+        contentFormat: 'tiptap',
+        contentJson: JSON.stringify({ type: 'doc', content }),
+      });
+
+    const embedUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const withAtoms = atomBody([
+      { type: 'paragraph', content: [{ type: 'text', text: 'Sebelum embed.' }] },
+      { type: 'socialEmbed', attrs: { provider: 'youtube', url: embedUrl, caption: 'Trailer Resmi' } },
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Setelah embed' }] },
+      {
+        type: 'figureImage',
+        attrs: { src: 'https://img.example/foto.jpg', alt: 'Alt foto', caption: 'Keterangan foto' },
+      },
+      {
+        type: 'figureImage',
+        attrs: { src: 'https://img.example/alt-only.jpg', alt: 'Alt saja', caption: '' },
+      },
+      { type: 'figureImage', attrs: { src: 'https://img.example/no-text.jpg', alt: '', caption: '' } },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Penutup.' }] },
+    ]);
+
+    check(
+      'socialEmbed emits one plain link with the embed URL and caption',
+      withAtoms.includes(`<a href="${embedUrl}" rel="noopener nofollow">Trailer Resmi</a>`)
+    );
+    check(
+      'socialEmbed fallback contains no iframe/script/raw embed markup',
+      !/<iframe|<script|<blockquote/i.test(withAtoms)
+    );
+    check(
+      'figureImage emits its caption and alt fallback without an img tag',
+      withAtoms.includes('<p>Keterangan foto</p>') &&
+        withAtoms.includes('<p>Alt saja</p>') &&
+        !/<img\b/i.test(withAtoms)
+    );
+    check(
+      'surrounding Tiptap paragraphs and headings are unchanged',
+      withAtoms.includes('<p>Sebelum embed.</p>') &&
+        withAtoms.includes('<h2>Setelah embed</h2>') &&
+        withAtoms.includes('<p>Penutup.</p>')
+    );
+
+    const hostLabel = atomBody([
+      { type: 'socialEmbed', attrs: { provider: 'youtube', url: 'https://youtu.be/abc12345678' } },
+    ]);
+    check(
+      'socialEmbed without a caption uses the URL host as its label',
+      hostLabel.includes('<a href="https://youtu.be/abc12345678" rel="noopener nofollow">youtu.be</a>')
+    );
+
+    const unsafeJs = atomBody([
+      { type: 'socialEmbed', attrs: { provider: 'youtube', url: 'javascript:alert(1)', caption: 'x' } },
+    ]);
+    const unsafeData = atomBody([
+      { type: 'socialEmbed', attrs: { provider: 'youtube', url: 'data:text/html,<script>alert(1)</script>', caption: 'x' } },
+    ]);
+    check(
+      'socialEmbed javascript: and data: URLs yield no link or embed markup',
+      countMatches(unsafeJs, /<a\b/gi) === 0 &&
+        countMatches(unsafeData, /<a\b/gi) === 0 &&
+        !/<iframe|<script/i.test(unsafeJs + unsafeData)
+    );
+
+    const emptyFigure = atomBody([{ type: 'figureImage', attrs: {} }]);
+    check(
+      'figureImage with neither caption nor alt yields nothing',
+      countMatches(emptyFigure, /<p>/g) === 0 && !/<img\b/i.test(emptyFigure)
+    );
+  }
+
   // Structured markdown body: headings, lists, table and links survive
   {
     const response = await middleware(botRequest('/artikel/structured-article'));

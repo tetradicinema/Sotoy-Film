@@ -477,7 +477,9 @@ function sanitizeArticleHtml(html: string): string {
     if (name === 'a') {
       const href = sanitizeArticleHref(readHtmlAttribute(attrs, 'href'));
       if (!href) continue; // unsafe link: keep the text, drop the anchor
-      out.push(`<a href="${escapeHtml(href.href)}"${href.external ? ' rel="noopener"' : ''}>`);
+      const nofollow = /\bnofollow\b/i.test(readHtmlAttribute(attrs, 'rel'));
+      const rel = `${href.external ? 'noopener' : ''}${nofollow ? ' nofollow' : ''}`.trim();
+      out.push(`<a href="${escapeHtml(href.href)}"${rel ? ` rel="${rel}"` : ''}>`);
       open.push('a');
       continue;
     }
@@ -722,6 +724,46 @@ function parseTiptapDoc(value: unknown): any | null {
   }
 }
 
+/**
+ * Crawlable fallbacks for atom nodes that carry their meaning in attributes:
+ * Tiptap cannot turn them into plain markup, but bots still need the URL or
+ * the caption text instead of silence.
+ */
+function readNodeAttribute(node: any, name: string): string {
+  const value = node?.attrs?.[name];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Social embeds become one external link; never iframe/script/embed markup. */
+function renderSocialEmbedFallback(node: any): string {
+  const rawUrl = readNodeAttribute(node, 'url');
+  const href = sanitizeArticleHref(rawUrl);
+  if (!href || !href.external) return '';
+
+  let host = '';
+  try {
+    host = new URL(href.href).hostname;
+  } catch {
+    return '';
+  }
+
+  const label =
+    readNodeAttribute(node, 'caption') ||
+    readNodeAttribute(node, 'title') ||
+    host;
+  if (!label) return '';
+
+  return `<p><a href="${escapeHtml(href.href)}" rel="noopener nofollow">${escapeHtml(label)}</a></p>`;
+}
+
+/** Inline images keep their caption, or their alt text, as plain prose. */
+function renderFigureImageFallback(node: any): string {
+  const text =
+    readNodeAttribute(node, 'caption') ||
+    readNodeAttribute(node, 'alt');
+  return text ? `<p>${escapeHtml(text)}</p>` : '';
+}
+
 function renderTiptapInline(node: any): string {
   if (!node || typeof node !== 'object') return '';
   if (node.type === 'text') {
@@ -770,6 +812,10 @@ function renderTiptapBlocks(node: any): string {
       return `<th>${children || renderTiptapInline(node)}</th>`;
     case 'tableCell':
       return `<td>${children || renderTiptapInline(node)}</td>`;
+    case 'socialEmbed':
+      return renderSocialEmbedFallback(node);
+    case 'figureImage':
+      return renderFigureImageFallback(node);
     case 'text':
     case 'hardBreak':
       return renderTiptapInline(node);
