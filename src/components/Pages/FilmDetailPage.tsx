@@ -55,8 +55,15 @@ import { BreadcrumbNavigation } from '../Navigation/BreadcrumbNavigation';
 import { FilmMediaSection } from '../Film/FilmMediaSection';
 import { FilmLastSeasonCard } from '../Film/FilmLastSeasonCard';
 import { FilmRelatedSection } from '../Film/FilmRelatedSection';
-import { fetchFullTmdbCredits } from '../../utils/tmdbHelper';
+import { fetchFullTmdbCredits, fetchTmdbDetails } from '../../utils/tmdbHelper';
 import { resolveFilmTmdbMediaType, isPlaceholderWhereToWatch } from '../../utils/tmdbSync';
+import {
+  extractTmdbCandidateDetails,
+  getCachedAmbiguousMediaType,
+  resolveAmbiguousAnimationMediaType,
+  setCachedAmbiguousMediaType,
+  type TmdbMediaCandidateDetails,
+} from '../../utils/tmdbMediaMatch';
 import { countReviewAudiences } from '../../utils/shareCardText';
 import { isCriticRole, resolveFilmDisplayScore } from '../../utils/filmRatings';
 import { resolveAuthor, UNAVAILABLE_AUTHOR } from '../../utils/resolveAuthor';
@@ -189,7 +196,63 @@ export const FilmDetailPage: React.FC = () => {
     const loadCredits = async () => {
       setIsLoadingCredits(true);
       try {
-        const mediaType = resolveFilmTmdbMediaType(film);
+        const isAmbiguousAnimation = !film.tmdbMediaType && film.type === 'animation';
+        let mediaType: 'movie' | 'tv' | null = resolveFilmTmdbMediaType(film);
+
+        // Legacy safety: animation films imported before tmdbMediaType existed are
+        // ambiguous (TMDB can have both a movie and a TV entry for the same id/title).
+        // Fetch both endpoints and pick the one that actually matches this film.
+        // Never write to Firestore; cache the decision per tmdbId for this session.
+        if (isAmbiguousAnimation && film.tmdbId) {
+          const tmdbIdNum = Number(film.tmdbId);
+          const cached = Number.isFinite(tmdbIdNum) ? getCachedAmbiguousMediaType(tmdbIdNum) : undefined;
+          let decision = cached;
+
+          if (!decision) {
+            const [movieResult, tvResult] = await Promise.allSettled([
+              fetchTmdbDetails(tmdbIdNum, 'movie'),
+              fetchTmdbDetails(tmdbIdNum, 'tv'),
+            ]);
+
+            const candidates: TmdbMediaCandidateDetails[] = [];
+            if (movieResult.status === 'fulfilled') {
+              const c = extractTmdbCandidateDetails('movie', movieResult.value);
+              if (c) candidates.push(c);
+            }
+            if (tvResult.status === 'fulfilled') {
+              const c = extractTmdbCandidateDetails('tv', tvResult.value);
+              if (c) candidates.push(c);
+            }
+
+            decision = resolveAmbiguousAnimationMediaType(
+              {
+                title: film.title,
+                originalTitle: film.originalTitle,
+                year: film.year,
+                duration: film.duration,
+              },
+              candidates
+            );
+
+            if (Number.isFinite(tmdbIdNum)) {
+              setCachedAmbiguousMediaType(tmdbIdNum, decision);
+            }
+          }
+
+          mediaType = decision === 'none' ? null : decision;
+        }
+
+        if (mediaType === null) {
+          // Unsure: show stored credits only instead of possibly wrong people.
+          if (isMounted) {
+            setLiveCredits({
+              cast: film.castDetails || [],
+              crew: film.crewDetails || [],
+            });
+          }
+          return;
+        }
+
         const res = await fetchFullTmdbCredits(film.tmdbId || film.title, mediaType, film.title);
         if (isMounted) {
           setLiveCredits({
