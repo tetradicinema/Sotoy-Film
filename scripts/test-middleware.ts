@@ -5712,6 +5712,94 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     clearSeoListsCache();
   }
 
+  // /sitemap-all.xml is a second URL for the same sitemap. Its routing must
+  // mirror /sitemap.xml exactly: same rewrite destination, same response
+  // headers, and no middleware involvement for either path. Vercel's
+  // config.matcher is an allowlist, so both sitemap paths are excluded by not
+  // being listed.
+  {
+    const vercelConfig = JSON.parse(
+      readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')
+    ) as {
+      rewrites?: Array<{ source: string; destination: string }>;
+      headers?: Array<{
+        source: string;
+        headers: Array<{ key: string; value: string }>;
+      }>;
+    };
+
+    /** Vercel matcher sources are exact paths or prefixes ending in /:path*. */
+    const sourceMatchesPath = (source: string, pathname: string): boolean => {
+      if (source === pathname) return true;
+      if (source.endsWith('/:path*')) {
+        const prefix = source.slice(0, -'/:path*'.length);
+        return pathname === prefix || pathname.startsWith(`${prefix}/`);
+      }
+      return false;
+    };
+
+    const matcherCovers = (pathname: string): boolean =>
+      config.matcher.some(source => sourceMatchesPath(source, pathname));
+
+    check(
+      'middleware matcher excludes /sitemap.xml',
+      !matcherCovers('/sitemap.xml')
+    );
+    check(
+      'middleware matcher excludes /sitemap-all.xml exactly like /sitemap.xml',
+      !matcherCovers('/sitemap-all.xml') && !matcherCovers('/sitemap.xml')
+    );
+
+    const rewrites = vercelConfig.rewrites || [];
+    const sitemapRewrite = rewrites.find(rule => rule.source === '/sitemap.xml');
+    const sitemapAllRewrite = rewrites.find(
+      rule => rule.source === '/sitemap-all.xml'
+    );
+
+    check(
+      '/sitemap.xml rewrite still targets the sitemap handler',
+      sitemapRewrite?.destination === '/api/sitemap'
+    );
+    check(
+      '/sitemap-all.xml rewrite uses the same destination as /sitemap.xml',
+      Boolean(sitemapAllRewrite) &&
+        sitemapAllRewrite?.destination === sitemapRewrite?.destination
+    );
+    check(
+      '/sitemap-all.xml rewrite is declared before the SPA catch-all',
+      rewrites.findIndex(rule => rule.source === '/sitemap-all.xml') >= 0 &&
+        rewrites.findIndex(rule => rule.source === '/sitemap-all.xml') <
+          rewrites.findIndex(rule => rule.destination === '/index.html')
+    );
+
+    const headerRules = vercelConfig.headers || [];
+    const sitemapHeaderRule = headerRules.find(
+      rule => rule.source === '/(sitemap\\.xml)'
+    );
+    const sitemapAllHeaderRule = headerRules.find(
+      rule => rule.source === '/(sitemap-all\\.xml)'
+    );
+
+    check(
+      '/sitemap.xml header rule still sets the XML content type and robots tag',
+      sitemapHeaderRule?.headers.some(
+        header =>
+          header.key === 'Content-Type' &&
+          header.value === 'application/xml; charset=utf-8'
+      ) === true &&
+        sitemapHeaderRule?.headers.some(
+          header => header.key === 'X-Robots-Tag' && header.value === 'all'
+        ) === true
+    );
+    check(
+      '/sitemap-all.xml header rule mirrors the /sitemap.xml headers',
+      Boolean(sitemapHeaderRule) &&
+        Boolean(sitemapAllHeaderRule) &&
+        JSON.stringify(sitemapAllHeaderRule?.headers) ===
+          JSON.stringify(sitemapHeaderRule?.headers)
+    );
+  }
+
   return { passed, failed };
 }
 

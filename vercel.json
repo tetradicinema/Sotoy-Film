@@ -55,6 +55,19 @@
       ]
     },
     {
+      "source": "/(sitemap-all\\.xml)",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/xml; charset=utf-8"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "all"
+        }
+      ]
+    },
+    {
       "source": "/robots.txt",
       "headers": [
         {
@@ -84,6 +97,7 @@
   ],
   "rewrites": [
     { "source": "/sitemap.xml", "destination": "/api/sitemap" },
+    { "source": "/sitemap-all.xml", "destination": "/api/sitemap" },
     { "source": "/sitemap.csv", "destination": "/api/sitemap?format=csv" },
     { "source": "/robots.txt", "destination": "/robots.txt" },
     { "source": "/((?!api/|sitemap\\.xml|sitemap\\.csv|robots\\.txt|llms\\.txt|.*\\..*).*)", "destination": "/index.html" }

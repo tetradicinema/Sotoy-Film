@@ -262,6 +262,7 @@ interface SitemapCaseResult {
 
 async function runSitemapCase(options: {
   firestore: FirestoreMode;
+  url?: string;
 }): Promise<SitemapCaseResult> {
   const requests: string[] = [];
   globalThis.fetch = createFetchMock(options, url => requests.push(url));
@@ -281,7 +282,7 @@ async function runSitemapCase(options: {
   let threw = false;
 
   try {
-    await handleSitemapRequest({ url: '/sitemap.xml', query: {} }, res);
+    await handleSitemapRequest({ url: options.url || '/sitemap.xml', query: {} }, res);
   } catch {
     threw = true;
   } finally {
@@ -438,6 +439,31 @@ const runTests = async () => {
   assert(!success.threw, 'success: handler does not throw');
 
   // -------------------------------------------------------------------------
+  // /sitemap-all.xml is a second URL for the same sitemap. The handler output
+  // must not depend on the requested path: same status, same headers, and a
+  // byte-identical body (no scope parameter, no filtering or reordering).
+  // -------------------------------------------------------------------------
+  const alias = await runSitemapCase({
+    firestore: 'ok',
+    url: '/sitemap-all.xml',
+  });
+
+  assert(
+    alias.status === success.status,
+    'alias: /sitemap-all.xml returns the same status as /sitemap.xml'
+  );
+  assertEquals(
+    alias.xml,
+    success.xml,
+    'alias: /sitemap-all.xml body is byte-identical to /sitemap.xml'
+  );
+  assertEquals(
+    alias.headers,
+    success.headers,
+    'alias: /sitemap-all.xml headers are identical to /sitemap.xml'
+  );
+
+  // -------------------------------------------------------------------------
   // Firestore failure: the committed snapshot carries the durable content and
   // is above the 100-URL validity floor, so the handler serves it with the
   // short degraded cache header.
@@ -482,6 +508,27 @@ const runTests = async () => {
   assert(
     fallback.output.some(line => line.includes('[Live Sitemap]')),
     'fallback: logs the existing Firestore fallback warning'
+  );
+
+  // The degraded path must also be path-independent.
+  const aliasFallback = await runSitemapCase({
+    firestore: 'fail',
+    url: '/sitemap-all.xml',
+  });
+
+  assert(
+    aliasFallback.status === fallback.status,
+    'alias fallback: /sitemap-all.xml returns the same degraded status'
+  );
+  assertEquals(
+    aliasFallback.xml,
+    fallback.xml,
+    'alias fallback: /sitemap-all.xml serves the same snapshot body'
+  );
+  assertEquals(
+    aliasFallback.headers,
+    fallback.headers,
+    'alias fallback: /sitemap-all.xml degraded headers are identical'
   );
 
   // -------------------------------------------------------------------------
