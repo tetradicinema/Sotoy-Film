@@ -34,7 +34,7 @@ import {
   CopyCheck
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { FilmItem, CastMember } from '../../types';
+import { FilmItem, CastMember, CrewMember } from '../../types';
 import { AdminBatchTmdbModal } from './AdminBatchTmdbModal';
 import { AdminTmdbSyncModal } from './AdminTmdbSyncModal';
 import { slugify } from '../../utils/slugify';
@@ -54,6 +54,7 @@ interface FilmFormData {
   title: string;
   originalTitle: string;
   tmdbId?: number;
+  tmdbMediaType?: 'movie' | 'tv';
   type: 'movie' | 'series' | 'animation';
   year: number;
   releaseDate: string; // ISO date string e.g. "2024-07-12"
@@ -66,6 +67,7 @@ interface FilmFormData {
   studio: string;
   cast: string; // Comma-separated in form
   castDetails: CastMember[]; // Top 5 with profile photos
+  crewDetails?: CrewMember[];
   genres: string; // Comma-separated in form
   tags: string[]; // Active selected tags
   suggestedTags: string[]; // Dynamic suggested tags
@@ -82,6 +84,7 @@ const DEFAULT_FORM: FilmFormData = {
   title: '',
   originalTitle: '',
   tmdbId: undefined,
+  tmdbMediaType: undefined,
   type: 'movie',
   year: new Date().getFullYear(),
   releaseDate: '',
@@ -94,6 +97,7 @@ const DEFAULT_FORM: FilmFormData = {
   studio: '',
   cast: '',
   castDetails: [],
+  crewDetails: [],
   genres: 'Action, Drama',
   tags: ['action-packed', 'drama'],
   suggestedTags: ['action-packed', 'drama', 'thriller', 'must-watch'],
@@ -296,6 +300,7 @@ export const AdminCatalogManager: React.FC = () => {
         title: mapped.title,
         originalTitle: mapped.originalTitle,
         tmdbId: mapped.tmdbId,
+        tmdbMediaType: mapped.tmdbMediaType,
         type: mapped.type,
         year: mapped.year,
         releaseDate: mapped.releaseDate || prev.releaseDate || '',
@@ -307,6 +312,7 @@ export const AdminCatalogManager: React.FC = () => {
         studio: mapped.studio || prev.studio,
         cast: mapped.cast || prev.cast,
         castDetails: mapped.castDetails,
+        crewDetails: mapped.crewDetails,
         genres: mapped.genres || prev.genres,
         tags: mapped.tags,
         suggestedTags: mapped.suggestedTags,
@@ -539,6 +545,7 @@ export const AdminCatalogManager: React.FC = () => {
       title: film.title || '',
       originalTitle: film.originalTitle || '',
       tmdbId: film.tmdbId,
+      tmdbMediaType: film.tmdbMediaType,
       type: normalizeFilmType(film.type),
       year: film.year || 2024,
       releaseDate: film.releaseDate || '',
@@ -555,6 +562,7 @@ export const AdminCatalogManager: React.FC = () => {
         character: 'Pemeran',
         photo: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80'
       })),
+      crewDetails: film.crewDetails || [],
       genres: existingGenres.join(', '),
       tags: film.tags || suggested.slice(0, 4),
       suggestedTags: suggested,
@@ -694,10 +702,15 @@ export const AdminCatalogManager: React.FC = () => {
       const initialSkor = Number((initialSkorSotoyRef.current ?? 0).toFixed(1));
       const scoreChanged = !editingFilmId || clampedSkor !== initialSkor;
 
+      const tmdbMediaTypeValue = existingFilm?.tmdbMediaType === 'movie' || existingFilm?.tmdbMediaType === 'tv'
+        ? existingFilm.tmdbMediaType
+        : (formData.tmdbMediaType === 'movie' || formData.tmdbMediaType === 'tv' ? formData.tmdbMediaType : undefined);
+
       const filmPayload = {
         title: formData.title.trim(),
         originalTitle: formData.originalTitle.trim() || undefined,
         ...buildFilmPayloadTmdbId(formData.tmdbId, existingFilm?.tmdbId),
+        ...(tmdbMediaTypeValue ? { tmdbMediaType: tmdbMediaTypeValue } : {}),
         slug: ((formData as any).slug?.trim()) || slugify(formData.title.trim()),
         type: formData.type,
         year: parsedYear,
@@ -711,6 +724,7 @@ export const AdminCatalogManager: React.FC = () => {
         studio: formData.studio.trim() || undefined,
         cast: castArray,
         castDetails: finalCastDetails,
+        crewDetails: Array.isArray((formData as any).crewDetails) ? (formData as any).crewDetails : (existingFilm?.crewDetails || []),
         genres: genresArray,
         tags: formData.tags,
         ...(formData.originCountry.length > 0 ? { originCountry: formData.originCountry } : {}),

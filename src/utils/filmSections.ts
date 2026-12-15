@@ -404,11 +404,15 @@ export interface FilmDbResolveOpts {
 export type TrendingTab = 'all' | 'movie' | 'tv';
 
 /**
- * Maps TMDB media types a film may be matched against. Type 'series' matches
- * the tv trending list, 'animation'/'anime' can appear in both trending lists,
+ * Maps TMDB media types a film may be matched against. Prefers the stored
+ * `tmdbMediaType` when present. Otherwise: type 'series' matches the tv
+ * trending list, 'animation'/'anime' can appear in both trending lists,
  * everything else is treated as a movie.
  */
 export function getFilmTmdbMediaTypes(film: FilmItem): ('movie' | 'tv')[] {
+  if (film.tmdbMediaType === 'movie' || film.tmdbMediaType === 'tv') {
+    return [film.tmdbMediaType];
+  }
   const t = (film.type || '').toLowerCase();
   if (t === 'series') return ['tv'];
   if (t === 'animation' || t === 'anime') return ['movie', 'tv'];

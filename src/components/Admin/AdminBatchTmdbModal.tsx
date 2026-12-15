@@ -237,6 +237,7 @@ export const AdminBatchTmdbModal: React.FC<AdminBatchTmdbModalProps> = ({
           trailerUrl: mapped.trailerUrl || undefined,
           featuredRecommendation: mapped.featuredRecommendation,
           tmdbId: mapped.tmdbId || tmdbIdNum || undefined,
+          tmdbMediaType: mapped.tmdbMediaType,
           ...(mapped.collectionId ? { collectionId: mapped.collectionId } : {}),
           ...(mapped.collectionName ? { collectionName: mapped.collectionName } : {}),
         };

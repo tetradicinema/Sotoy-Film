@@ -56,7 +56,7 @@ import { FilmMediaSection } from '../Film/FilmMediaSection';
 import { FilmLastSeasonCard } from '../Film/FilmLastSeasonCard';
 import { FilmRelatedSection } from '../Film/FilmRelatedSection';
 import { fetchFullTmdbCredits } from '../../utils/tmdbHelper';
-import { tmdbMediaType, isPlaceholderWhereToWatch } from '../../utils/tmdbSync';
+import { resolveFilmTmdbMediaType, isPlaceholderWhereToWatch } from '../../utils/tmdbSync';
 import { countReviewAudiences } from '../../utils/shareCardText';
 import { isCriticRole, resolveFilmDisplayScore } from '../../utils/filmRatings';
 import { resolveAuthor, UNAVAILABLE_AUTHOR } from '../../utils/resolveAuthor';
@@ -189,7 +189,7 @@ export const FilmDetailPage: React.FC = () => {
     const loadCredits = async () => {
       setIsLoadingCredits(true);
       try {
-        const mediaType = film.type === 'series' ? 'tv' : 'movie';
+        const mediaType = resolveFilmTmdbMediaType(film);
         const res = await fetchFullTmdbCredits(film.tmdbId || film.title, mediaType, film.title);
         if (isMounted) {
           setLiveCredits({
@@ -340,7 +340,7 @@ export const FilmDetailPage: React.FC = () => {
   }
 
   const isInWatchlist = isItemInAnyCollection(film.id, 'film');
-  const showSeasonSection = Boolean(film.tmdbId) && tmdbMediaType(film) === 'tv';
+  const showSeasonSection = Boolean(film.tmdbId) && resolveFilmTmdbMediaType(film) === 'tv';
 
   // Shared read-side resolver: a critic-only film is score-visible even when
   // skorSotoy/totalVotes are still at their base/zero values.

@@ -7,7 +7,7 @@ import { FilmDetailSkeleton } from '../Skeletons';
 import type { FilmItem } from '../../types';
 import { slugify } from '../../utils/slugify';
 import { buildFilmPath } from '../../utils/entityPaths';
-import { tmdbMediaType } from '../../utils/tmdbSync';
+import { resolveFilmTmdbMediaType } from '../../utils/tmdbSync';
 import type { TmdbSeasonsData } from '../../utils/tmdbSeasonsTrim';
 import {
   fetchTmdbSeasons,
@@ -159,7 +159,7 @@ export const FilmSeasonsPage: React.FC = () => {
 
   useEffect(() => {
     if (!film || !film.tmdbId) return;
-    if (tmdbMediaType(film) !== 'tv') return;
+    if (resolveFilmTmdbMediaType(film) !== 'tv') return;
 
     let isMounted = true;
     setStatus('loading');
@@ -178,7 +178,7 @@ export const FilmSeasonsPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [film?.id, film?.tmdbId, film?.type, film?.duration]);
+  }, [film?.id, film?.tmdbId, film?.tmdbMediaType, film?.type, film?.duration]);
 
   // One query for every season-level score of this film; no stored aggregates.
   useEffect(() => {
@@ -256,7 +256,7 @@ export const FilmSeasonsPage: React.FC = () => {
   }
 
   const filmPath = filmPathFor(film);
-  const isValidTv = Boolean(film.tmdbId) && tmdbMediaType(film) === 'tv';
+  const isValidTv = Boolean(film.tmdbId) && resolveFilmTmdbMediaType(film) === 'tv';
   if (!isValidTv) {
     return <Navigate to={filmPath} replace />;
   }

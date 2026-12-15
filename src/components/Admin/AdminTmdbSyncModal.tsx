@@ -16,7 +16,7 @@ import { FilmItem } from '../../types';
 import {
   decideTmdbFallback,
   evaluateFilmSync,
-  tmdbMediaType,
+  resolveFilmTmdbMediaType,
   TmdbSyncData,
 } from '../../utils/tmdbSync';
 
@@ -210,7 +210,7 @@ export const AdminTmdbSyncModal: React.FC<AdminTmdbSyncModalProps> = ({
         if (!film) break;
 
         try {
-          const primaryType = tmdbMediaType(film);
+          const primaryType = resolveFilmTmdbMediaType(film);
           let primaryEvaluation: ReturnType<typeof evaluateFilmSync> | undefined;
           let primaryError: unknown;
           try {

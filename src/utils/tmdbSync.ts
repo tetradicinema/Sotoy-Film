@@ -45,6 +45,22 @@ export function tmdbMediaType(
   return 'movie';
 }
 
+/**
+ * Resolves the TMDB media type for a stored film. Prefers the persisted
+ * `tmdbMediaType` field (set on import), then falls back to a type-based rule
+ * and finally the legacy duration heuristic. Backward compatible with older
+ * documents that have no `tmdbMediaType` field.
+ */
+export function resolveFilmTmdbMediaType(
+  film: Pick<FilmItem, 'type' | 'duration' | 'tmdbMediaType'>
+): 'movie' | 'tv' {
+  if (film.tmdbMediaType === 'movie' || film.tmdbMediaType === 'tv') {
+    return film.tmdbMediaType;
+  }
+  if (film.type === 'series') return 'tv';
+  return tmdbMediaType(film);
+}
+
 export interface BuildWhereToWatchArgs {
   /** Ignored: every existing entry is discarded and rebuilt from TMDB. */
   existing?: WhereToWatchEntry[];

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Calendar, ChevronRight, Clapperboard, Layers, Star } from 'lucide-react';
 import type { FilmItem } from '../../types';
 import { buildFilmPath } from '../../utils/entityPaths';
-import { tmdbMediaType } from '../../utils/tmdbSync';
+import { resolveFilmTmdbMediaType } from '../../utils/tmdbSync';
 import {
   pickLastSeason,
   type TmdbSeasonSummary,
@@ -35,7 +35,7 @@ const airYear = (value: string): string =>
   value && value.length >= 4 ? value.slice(0, 4) : '';
 
 export const FilmLastSeasonCard: React.FC<{ film: FilmItem }> = ({ film }) => {
-  const enabled = Boolean(film.tmdbId) && tmdbMediaType(film) === 'tv';
+  const enabled = Boolean(film.tmdbId) && resolveFilmTmdbMediaType(film) === 'tv';
 
   const [started, setStarted] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');

@@ -2,7 +2,7 @@ import { CastMember, CrewMember, FilmItem } from '../types';
 import { slugify } from './slugify';
 import { classifyFilmType, FilmFormat } from './filmType';
 import { mapTmdbOriginCountry } from './tmdbCountry';
-import { tmdbMediaType, normalizeTitle } from './tmdbSync';
+import { tmdbMediaType, normalizeTitle, resolveFilmTmdbMediaType } from './tmdbSync';
 import type { TmdbMediaData } from './tmdbMediaTrim';
 import type { TmdbSeasonData, TmdbSeasonsData, TmdbEpisodeImagesData } from './tmdbSeasonsTrim';
 import type {
@@ -37,6 +37,8 @@ export interface MappedTmdbFilm {
   trailerUrl: string;
   featuredRecommendation: boolean;
   tmdbId: number;
+  /** TMDB media type used for API endpoints. */
+  tmdbMediaType: 'movie' | 'tv';
   originCountry: string[];
   collectionId?: number;
   collectionName?: string;
@@ -538,6 +540,7 @@ export const mapTmdbDetailsToFilm = (details: any, type: 'movie' | 'tv'): Mapped
     trailerUrl: mappedTrailerUrl,
     featuredRecommendation: (details.vote_average || 0) >= 8.0,
     tmdbId: details.id,
+    tmdbMediaType: type,
     originCountry: mapTmdbOriginCountry(details),
     ...(collectionId ? { collectionId } : {}),
     ...(collectionName ? { collectionName } : {}),
@@ -600,10 +603,10 @@ export const fetchTmdbCollection = async (
  */
 export const fetchFullTmdbCredits = async (
   identifier: number | string,
-  type: 'movie' | 'tv' | 'series' = 'movie',
+  type: 'movie' | 'tv' = 'movie',
   titleFallback?: string
 ): Promise<{ cast: CastMember[]; crew: CrewMember[]; rawCredits?: any }> => {
-  const normType = type === 'series' || type === 'tv' ? 'tv' : 'movie';
+  const normType: 'movie' | 'tv' = type === 'tv' ? 'tv' : 'movie';
   let data: any = null;
 
   // 1. Try fetching by numerical ID first
@@ -1011,7 +1014,7 @@ export function findExistingFilmByTmdb(
         film.id === `film-tmdb-${targetTmdbId}`;
 
       if (isTmdbIdMatch) {
-        if (tmdbMediaType(film) === targetType) {
+        if (resolveFilmTmdbMediaType(film) === targetType) {
           return film;
         }
       }
@@ -1031,7 +1034,7 @@ export function findExistingFilmByTmdb(
           continue;
         }
 
-        if (tmdbMediaType(film) !== targetType) {
+        if (resolveFilmTmdbMediaType(film) !== targetType) {
           continue;
         }
 
@@ -1072,7 +1075,7 @@ export function findTmdbDuplicateGroups(films: readonly FilmItem[] | undefined |
     if (!film) continue;
     const tmdbId = asPositiveTmdbId(film.tmdbId);
     if (!tmdbId) continue;
-    const mediaType = tmdbMediaType(film);
+    const mediaType = resolveFilmTmdbMediaType(film);
     const key = `${mediaType}:${tmdbId}`;
 
     const existing = map.get(key);

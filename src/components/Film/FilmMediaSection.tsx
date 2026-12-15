@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clapperboard, Play, X } from 'lucide-react';
 import type { FilmItem } from '../../types';
-import { tmdbMediaType } from '../../utils/tmdbSync';
+import { resolveFilmTmdbMediaType } from '../../utils/tmdbSync';
 import {
   buildMostPopular,
   extractYoutubeKey,
@@ -192,7 +192,7 @@ export const FilmMediaSection: React.FC<{ film: FilmItem }> = ({ film }) => {
         return;
       }
 
-      const fetched = await fetchTmdbMedia(film.tmdbId, tmdbMediaType(film));
+      const fetched = await fetchTmdbMedia(film.tmdbId, resolveFilmTmdbMediaType(film));
       if (!isMounted) return;
       if (!fetched) {
         setStatus('error');

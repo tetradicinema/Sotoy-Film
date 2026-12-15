@@ -206,6 +206,8 @@ export interface FilmItem {
   id: string;
   slug?: string;
   tmdbId?: number;
+  /** TMDB media type used for API endpoints. Persisted on import; older docs may not have it. */
+  tmdbMediaType?: 'movie' | 'tv';
   title: string;
   originalTitle?: string;
   type: 'movie' | 'series' | 'animation';

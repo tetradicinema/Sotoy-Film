@@ -1,5 +1,5 @@
 import type { FilmItem } from '../types';
-import { tmdbMediaType } from './tmdbSync';
+import { resolveFilmTmdbMediaType } from './tmdbSync';
 import type { TmdbCollectionPart } from './tmdbHelper';
 
 export interface RelatedFilmEntry {
@@ -87,11 +87,11 @@ export function buildRelatedFilms(
       let matchedMovie: FilmItem | undefined;
 
       // Check current film first
-      if (film.tmdbId === part.tmdbId && tmdbMediaType(film) === 'movie') {
+      if (film.tmdbId === part.tmdbId && resolveFilmTmdbMediaType(film) === 'movie') {
         matchedMovie = film;
       } else {
         matchedMovie = allFilms.find(
-          f => f && f.tmdbId === part.tmdbId && tmdbMediaType(f) === 'movie'
+          f => f && f.tmdbId === part.tmdbId && resolveFilmTmdbMediaType(f) === 'movie'
         );
       }
 

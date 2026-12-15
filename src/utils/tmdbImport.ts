@@ -389,6 +389,7 @@ export function buildImportFilm(
     trailerUrl: mapped.trailerUrl || undefined,
     featuredRecommendation: false,
     tmdbId,
+    tmdbMediaType: mapped.tmdbMediaType,
     ...(mapped.collectionId ? { collectionId: mapped.collectionId } : {}),
     ...(mapped.collectionName ? { collectionName: mapped.collectionName } : {}),
     createdAt: now.toISOString(),

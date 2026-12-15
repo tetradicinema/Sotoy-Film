@@ -13,7 +13,7 @@ import {
 import { SEOHead } from '../SEO/SEOHead';
 import { FilmDetailSkeleton } from '../Skeletons';
 import { useApp } from '../../context/AppContext';
-import { tmdbMediaType } from '../../utils/tmdbSync';
+import { resolveFilmTmdbMediaType } from '../../utils/tmdbSync';
 import type {
   TmdbEpisode,
   TmdbSeasonData,
@@ -78,7 +78,7 @@ export const FilmSeasonPage: React.FC = () => {
   // Season list powers the chip row; a failure only hides the chips.
   useEffect(() => {
     if (!film || !film.tmdbId) return;
-    if (tmdbMediaType(film) !== 'tv') return;
+    if (resolveFilmTmdbMediaType(film) !== 'tv') return;
 
     let isMounted = true;
     fetchTmdbSeasons(film.tmdbId).then(result => {
@@ -89,11 +89,11 @@ export const FilmSeasonPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [film?.id, film?.tmdbId, film?.type, film?.duration]);
+  }, [film?.id, film?.tmdbId, film?.tmdbMediaType, film?.type, film?.duration]);
 
   useEffect(() => {
     if (!film || !film.tmdbId) return;
-    if (tmdbMediaType(film) !== 'tv') return;
+    if (resolveFilmTmdbMediaType(film) !== 'tv') return;
     if (parsedSeason === null) return;
 
     let isMounted = true;
@@ -113,7 +113,7 @@ export const FilmSeasonPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [film?.id, film?.tmdbId, film?.type, film?.duration, parsedSeason]);
+  }, [film?.id, film?.tmdbId, film?.tmdbMediaType, film?.type, film?.duration, parsedSeason]);
 
   // One query per season: the season itself plus every episode, aggregated
   // client-side. No aggregate is persisted.
@@ -187,7 +187,7 @@ export const FilmSeasonPage: React.FC = () => {
 
   const filmPath = filmPathFor(film);
   const seasonsPath = `${filmPath}/seasons`;
-  const isValidTv = Boolean(film.tmdbId) && tmdbMediaType(film) === 'tv';
+  const isValidTv = Boolean(film.tmdbId) && resolveFilmTmdbMediaType(film) === 'tv';
 
   if (!isValidTv || parsedSeason === null) {
     return <Navigate to={filmPath} replace />;
