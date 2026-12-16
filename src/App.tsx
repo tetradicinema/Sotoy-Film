@@ -5,6 +5,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from '
 import { HelmetProvider } from '@dr.pogodin/react-helmet';
 import { SEOHead } from './components/SEO/SEOHead';
 import { initAnalytics, trackPageView, isExcludedAnalyticsRoute } from './lib/analytics';
+import { initClarity, syncClarityRoute } from './lib/clarity';
 import { getConsentState, subscribeToConsent, type ConsentState } from './lib/analyticsConsent';
 import { isCookieConsentBannerVisible } from './utils/cookieConsentVisibility';
 import { AppProvider, useApp } from './context/AppContext';
@@ -394,6 +395,7 @@ const AppContent: React.FC = () => {
   // Initialize GA4 once on client mount; consent changes are handled by the store.
   useEffect(() => {
     initAnalytics();
+    initClarity();
   }, []);
 
   useEffect(() => subscribeToConsent(setCookieConsent), []);
@@ -403,6 +405,7 @@ const AppContent: React.FC = () => {
 
   useEffect(() => {
     const pathname = location.pathname;
+    syncClarityRoute(pathname);
     if (isExcludedAnalyticsRoute(pathname)) {
       lastTrackedPathRef.current = null;
       return;
