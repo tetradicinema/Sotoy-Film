@@ -281,10 +281,14 @@ const seoListCache: Record<'films' | 'articles', CachedSeoList | null> = {
  * links the crawler body lists. The cache is written before the list is capped
  * at 50 entries, so categories whose articles fell outside the payload window
  * still get their counts and previews.
+ *
+ * A complete scan keeps up to all 300 previews per hub/sub for the crawler
+ * body; the legacy first-page fallback keeps the previous 20-link cap.
  */
 const CATEGORY_COUNTS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const CATEGORY_COUNTS_MAX_STALE_MS = 6 * 60 * 60 * 1000; // 6 hours
-const CATEGORY_PREVIEW_LIMIT = 20;
+const CATEGORY_PREVIEW_LIMIT = 300;
+const CATEGORY_FALLBACK_PREVIEW_LIMIT = 20;
 
 /**
  * Complete article scan for category counts. It follows the same offset
@@ -314,7 +318,7 @@ export interface CategoryArticlePreview {
   publishedAtTimestamp?: string;
 }
 
-/** Newest previews per hub and per `hub/sub`, capped at CATEGORY_PREVIEW_LIMIT. */
+/** Newest previews per hub and per `hub/sub`, capped at the supplied limit. */
 export interface CategoryArticlePreviews {
   hubs: Record<string, CategoryArticlePreview[]>;
   subs: Record<string, CategoryArticlePreview[]>;
@@ -361,7 +365,10 @@ function toCategoryArticlePreview(
  * already filtered/sorted by fetchListCollectionDocuments; sorting here keeps
  * the helper correct when called with raw docs.
  */
-function buildCategoryArticlePreviews(articles: any[]): CategoryArticlePreviews {
+function buildCategoryArticlePreviews(
+  articles: any[],
+  limit: number = CATEGORY_PREVIEW_LIMIT
+): CategoryArticlePreviews {
   const hubs: Record<string, CategoryArticlePreview[]> = {};
   const subs: Record<string, CategoryArticlePreview[]> = {};
   if (!Array.isArray(articles)) return { hubs, subs };
@@ -381,7 +388,7 @@ function buildCategoryArticlePreviews(articles: any[]): CategoryArticlePreviews 
     if (!preview) continue;
 
     const hubArticles = hubs[hub] || (hubs[hub] = []);
-    if (hubArticles.length < CATEGORY_PREVIEW_LIMIT) hubArticles.push(preview);
+    if (hubArticles.length < limit) hubArticles.push(preview);
 
     const sub =
       typeof article.subCategory === 'string'
@@ -390,11 +397,22 @@ function buildCategoryArticlePreviews(articles: any[]): CategoryArticlePreviews 
     if (sub) {
       const key = `${hub}/${sub}`;
       const subArticles = subs[key] || (subs[key] = []);
-      if (subArticles.length < CATEGORY_PREVIEW_LIMIT) subArticles.push(preview);
+      if (subArticles.length < limit) subArticles.push(preview);
     }
   }
 
   return { hubs, subs };
+}
+
+function limitCategoryArticlePreviews(
+  articles: CategoryArticlePreviews,
+  limit: number
+): CategoryArticlePreviews {
+  const cap = (groups: Record<string, CategoryArticlePreview[]>) =>
+    Object.fromEntries(
+      Object.entries(groups).map(([key, previews]) => [key, previews.slice(0, limit)])
+    );
+  return { hubs: cap(articles.hubs), subs: cap(articles.subs) };
 }
 
 function cacheCategoryArticles(
@@ -402,7 +420,10 @@ function cacheCategoryArticles(
   complete = true
 ): CategoryArticleData {
   const counts = countArticlesByCategory(articles, normalizeCategorySlug);
-  const previews = buildCategoryArticlePreviews(articles);
+  const previewLimit = complete
+    ? CATEGORY_PREVIEW_LIMIT
+    : CATEGORY_FALLBACK_PREVIEW_LIMIT;
+  const previews = buildCategoryArticlePreviews(articles, previewLimit);
   categoryCountsCache = { counts, articles: previews, timestamp: Date.now(), complete };
   return { counts, articles: previews };
 }
@@ -566,7 +587,15 @@ export async function fetchCategoryArticleData(
 
   const stale =
     cached && cachedAge <= CATEGORY_COUNTS_MAX_STALE_MS
-      ? { counts: cached.counts, articles: cached.articles }
+      ? {
+          counts: cached.counts,
+          articles: cached.complete
+            ? limitCategoryArticlePreviews(
+                cached.articles,
+                CATEGORY_FALLBACK_PREVIEW_LIMIT
+              )
+            : cached.articles,
+        }
       : null;
 
   const docs = await fetchListCollectionDocuments('articles', signal);

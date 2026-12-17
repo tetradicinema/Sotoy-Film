@@ -4480,7 +4480,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       (_, index) => `/artikel/movie-${index + 1}`
     );
     check(
-      'hub with >20 articles lists exactly the 20 newest in date order',
+      'partial/legacy fallback hub with >20 articles lists exactly the 20 newest in date order',
       movieHrefs.length === 20 &&
         JSON.stringify(movieHrefs) === JSON.stringify(expectedMovieHrefs)
     );
@@ -4499,6 +4499,239 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     listFetchFailure.articles = false;
     articleListOverride.documents = null;
     clearSeoListsCache();
+  }
+
+  // Complete category scans expose all published article links (hard cap 300)
+  // while failed/partial scans keep the legacy 20-link fallback.
+  {
+    const sharedMockFetch = globalThis.fetch;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    const shell = () =>
+      new Response(
+        '<!doctype html><html><head><title>Sotoy Film</title></head><body><div id="root"></div></body></html>',
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+    const hubArticleDoc = (
+      slug: string,
+      category: string,
+      subCategory: string,
+      publishedAt: string
+    ) => ({
+      name: `projects/test/databases/(default)/documents/articles/${slug}`,
+      fields: {
+        id: { stringValue: slug },
+        slug: { stringValue: slug },
+        title: { stringValue: `Article ${slug}` },
+        status: { stringValue: 'published' },
+        category: { stringValue: category },
+        subCategory: { stringValue: subCategory },
+        publishedAt: { stringValue: publishedAt },
+        publishedAtTimestamp: { stringValue: publishedAt },
+      },
+    });
+    const chronologicalDocs = (
+      prefix: string,
+      count: number,
+      category: string,
+      subCategoryFor: (index: number) => string
+    ) =>
+      Array.from({ length: count }, (_, index) =>
+        hubArticleDoc(
+          `${prefix}-${index}`,
+          category,
+          subCategoryFor(index),
+          new Date(Date.UTC(2026, 0, 1) + index * 3600000).toISOString()
+        )
+      );
+    const articleHrefs = (html: string): string[] => {
+      const root = getRootContent(html);
+      const list =
+        /<h2>Artikel terbaru<\/h2><ul>([\s\S]*?)<\/ul>/.exec(root)?.[1] || '';
+      return [...list.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
+    };
+
+    const runScenario = async (
+      path: string,
+      docs: any[],
+      mode: 'complete' | 'partial' | 'failed'
+    ) => {
+      clearSeoListsCache();
+      let articleQueries = 0;
+      globalThis.fetch = (async (input: any, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/index.html')) return shell();
+        if (url.includes(':runQuery')) {
+          let structuredQuery: any = null;
+          try {
+            structuredQuery = JSON.parse(String(init?.body || '{}')).structuredQuery;
+          } catch {
+            structuredQuery = null;
+          }
+          if (structuredQuery?.where) return json([]);
+          const collectionId = structuredQuery?.from?.[0]?.collectionId;
+          if (collectionId === 'films') return json([]);
+          if (collectionId === 'articles') {
+            articleQueries++;
+            const offset = Number(structuredQuery?.offset) || 0;
+            if (mode === 'failed' && articleQueries > 1) {
+              return json({ error: { code: 503 } }, 503);
+            }
+            if (mode === 'partial' && offset >= 300) {
+              return json({ error: { code: 503 } }, 503);
+            }
+            const page = docs.slice(offset, offset + 300);
+            return json(page.map(document => ({ document })));
+          }
+          return json([]);
+        }
+        if (/\/documents\/articles\/[^?]+/.test(url)) return json({}, 404);
+        return json({});
+      }) as typeof fetch;
+
+      try {
+        const response = await middleware(botRequest(path));
+        const html = await response.text();
+        return { response, html, hrefs: articleHrefs(html) };
+      } finally {
+        globalThis.fetch = sharedMockFetch;
+        clearSeoListsCache();
+      }
+    };
+
+    // 111 published movies (106 news + 6 reviews), supplied oldest-first so
+    // the crawler body must sort newest-first.
+    const movieDocs = chronologicalDocs('all-movie', 111, 'movies', index =>
+      index >= 105 ? 'reviews' : 'news'
+    );
+    const expectedMovieHrefs = Array.from(
+      { length: 111 },
+      (_, index) => `/artikel/all-movie-${110 - index}`
+    );
+    const movieScenario = await runScenario('/kategori/movies', movieDocs, 'complete');
+    check(
+      'complete scan: /kategori/movies with 111 articles lists all 111 newest first',
+      movieScenario.response.status === 200 &&
+        movieScenario.hrefs.length === 111 &&
+        JSON.stringify(movieScenario.hrefs) === JSON.stringify(expectedMovieHrefs)
+    );
+    check(
+      '111-article hub keeps title, h1 and meta description unchanged',
+      movieScenario.html.includes(
+        `<title>${escapeHtml(CATEGORY_CONTENT.movies.title)}</title>`
+      ) &&
+        countMatches(getRootContent(movieScenario.html), /<h1\b/gi) === 1 &&
+        getRootContent(movieScenario.html).includes('<h1>Movies</h1>') &&
+        getMetaContent(movieScenario.html, 'description') ===
+          CATEGORY_CONTENT.movies.description
+    );
+    check(
+      '111-article hub keeps indexable robots decision and canonical unchanged',
+      movieScenario.response.headers.get('x-robots-tag') === 'all' &&
+        getMetaContent(movieScenario.html, 'robots') === '' &&
+        countMatches(movieScenario.html, /rel=["']canonical["']/gi) === 1 &&
+        getCanonicalHref(movieScenario.html) ===
+          'https://www.sotoyfilm.my.id/kategori/movies' &&
+        movieScenario.response.headers.get('cache-control') ===
+          'public, s-maxage=60, stale-while-revalidate=300'
+    );
+
+    const expectedReviewHrefs = Array.from(
+      { length: 6 },
+      (_, index) => `/artikel/all-movie-${110 - index}`
+    );
+    const reviewScenario = await runScenario(
+      '/kategori/movies/reviews',
+      movieDocs,
+      'complete'
+    );
+    check(
+      'complete scan: sub-category with fewer than 20 lists all 6 newest first',
+      reviewScenario.response.status === 200 &&
+        reviewScenario.hrefs.length === 6 &&
+        JSON.stringify(reviewScenario.hrefs) === JSON.stringify(expectedReviewHrefs) &&
+        reviewScenario.response.headers.get('x-robots-tag') === 'all' &&
+        getCanonicalHref(reviewScenario.html) ===
+          'https://www.sotoyfilm.my.id/kategori/movies/reviews'
+    );
+
+    const smallHubDocs = chronologicalDocs('small-series', 5, 'series', () => 'news');
+    const smallHubScenario = await runScenario(
+      '/kategori/series',
+      smallHubDocs,
+      'complete'
+    );
+    const expectedSmallHubHrefs = Array.from(
+      { length: 5 },
+      (_, index) => `/artikel/small-series-${4 - index}`
+    );
+    check(
+      'complete scan: hub with fewer than 20 stays unchanged (5 links, robots, canonical)',
+      smallHubScenario.response.status === 200 &&
+        smallHubScenario.hrefs.length === 5 &&
+        JSON.stringify(smallHubScenario.hrefs) ===
+          JSON.stringify(expectedSmallHubHrefs) &&
+        smallHubScenario.response.headers.get('x-robots-tag') === 'all' &&
+        getCanonicalHref(smallHubScenario.html) ===
+          'https://www.sotoyfilm.my.id/kategori/series'
+    );
+
+    const capDocs = chronologicalDocs('cap-movie', 320, 'movies', () => 'news');
+    const expectedCapHrefs = Array.from(
+      { length: 300 },
+      (_, index) => `/artikel/cap-movie-${319 - index}`
+    );
+    const capScenario = await runScenario('/kategori/movies', capDocs, 'complete');
+    check(
+      'complete scan: hub hard-caps at the 300 newest articles',
+      capScenario.response.status === 200 &&
+        capScenario.hrefs.length === 300 &&
+        JSON.stringify(capScenario.hrefs) === JSON.stringify(expectedCapHrefs)
+    );
+
+    const partialDocs = chronologicalDocs('partial-movie', 300, 'movies', () => 'news');
+    const expectedFallbackHrefs = (prefix: string, newestIndex: number) =>
+      Array.from({ length: 20 }, (_, index) => `/artikel/${prefix}-${newestIndex - index}`);
+    const partialScenario = await runScenario(
+      '/kategori/movies',
+      partialDocs,
+      'partial'
+    );
+    check(
+      'partial scan falls back to exactly 20 newest articles',
+      partialScenario.response.status === 200 &&
+        partialScenario.hrefs.length === 20 &&
+        JSON.stringify(partialScenario.hrefs) ===
+          JSON.stringify(expectedFallbackHrefs('partial-movie', 299)) &&
+        partialScenario.response.headers.get('x-robots-tag') === 'all' &&
+        getCanonicalHref(partialScenario.html) ===
+          'https://www.sotoyfilm.my.id/kategori/movies' &&
+        partialScenario.response.headers.get('cache-control') ===
+          'public, s-maxage=60, stale-while-revalidate=300'
+    );
+
+    const failedDocs = chronologicalDocs('failed-movie', 40, 'movies', () => 'news');
+    const failedScenario = await runScenario(
+      '/kategori/movies',
+      failedDocs,
+      'failed'
+    );
+    check(
+      'failed complete scan falls back to exactly 20 newest articles',
+      failedScenario.response.status === 200 &&
+        failedScenario.hrefs.length === 20 &&
+        JSON.stringify(failedScenario.hrefs) ===
+          JSON.stringify(expectedFallbackHrefs('failed-movie', 39)) &&
+        failedScenario.response.headers.get('x-robots-tag') === 'all' &&
+        getCanonicalHref(failedScenario.html) ===
+          'https://www.sotoyfilm.my.id/kategori/movies'
+    );
+
+    clearSeoListsCache();
+    articleListOverride.documents = null;
   }
 
   // Bot list payload on list routes

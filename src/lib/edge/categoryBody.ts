@@ -34,7 +34,7 @@ export interface CategoryBodyInput {
   articles?: CategoryBodyArticle[];
 }
 
-const CATEGORY_BODY_ARTICLE_LIMIT = 20;
+const CATEGORY_BODY_ARTICLE_LIMIT = 300;
 
 function toText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
