@@ -126,11 +126,11 @@ export const COLLECTION_LOGO_TEXT_START_RATIO = 599 / 2206;
 
 /**
  * Share formats for the collection card. The story keeps the approved 9:16
- * geometry; the feed is the same design fitted to 1080x1350 with a poster wall
- * that takes about half the canvas.
+ * geometry; the feed is the same design fitted to 1080x1440 with a poster wall
+ * that takes a little over half the canvas (900/1440) above the yellow panel.
  */
 export type CollectionShareFormat = 'story' | 'feed';
-export const COLLECTION_FEED_HEIGHT = 1350;
+export const COLLECTION_FEED_HEIGHT = 1440;
 
 export interface CollectionFormatMetrics {
   format: CollectionShareFormat;
@@ -229,11 +229,12 @@ export const COLLECTION_SHARE_FORMATS: Record<
     format: 'feed',
     width: 1080,
     height: COLLECTION_FEED_HEIGHT,
-    // Poster wall takes 60% of the 1350px canvas; the yellow panel takes 40%.
-    wallHeight: 810,
+    // The 1080x1440 feed adds 90px to the poster wall; the yellow panel and
+    // footer shift down by the same amount so all other values stay unchanged.
+    wallHeight: 900,
     wallGutter: COLLECTION_WALL_GUTTER,
     wallSeparator: COLLECTION_WALL_SEPARATOR,
-    panelTop: 816,
+    panelTop: 906,
     panelLeft: 60,
     panelWidth: 960,
     panelTopPadding: 20,
@@ -256,7 +257,7 @@ export const COLLECTION_SHARE_FORMATS: Record<
     titleBaseMax: 150,
     maxPanelFreeSpace: 120,
     rowGap: 20,
-    footerTop: 1262,
+    footerTop: 1352,
     footerHeight: 76,
     footerInsetX: 60,
     footerFontSize: 24,

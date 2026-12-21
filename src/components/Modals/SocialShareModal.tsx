@@ -18,18 +18,26 @@ import { toBlob as captureDomToBlob } from 'html-to-image';
 import { useApp } from '../../context/AppContext';
 import {
   renderBuzzStoryCanvas,
-  buildFilmShareLayout,
-  getFilmShareLayoutMetrics,
-  getFilmRatingMetrics,
   BuzzCardInput,
   BuzzCardFilm,
   type BuzzCardArticle,
   type BuzzCardCollection,
   normalizeHandle,
-  type FilmShareTextLayout,
-  type ShareFormat,
   type TextMeasure,
 } from '../../utils/buzzStoryCard';
+import {
+  archivoFont,
+  buildArticleCardLayout,
+  buildFilmTicketLayout,
+  buildPortraitFilmTicketLayout,
+  extractWriterNames,
+  formatArticleReadTime,
+  SHARE_LOGO_PATH,
+  spaceMonoFont,
+  splitCreditNames,
+  stripRoleDescription,
+  type ShareCardMeasure,
+} from '../../utils/shareCardText';
 import {
   buildCollectionStoryItems,
   COLLECTION_LOGO_ASPECT,
@@ -96,6 +104,8 @@ export interface ShareData {
   filmBackdrop?: string;
   filmGenres?: string[];
   filmDirector?: string;
+  filmWriter?: string;
+  filmCredits?: Array<{ name?: string; job?: string; department?: string }>;
   reviewerName?: string;
   reviewerAvatar?: string;
   reviewerRole?: string;
@@ -376,6 +386,1405 @@ function drawRoundRectPath(
   c.closePath();
 }
 
+export const SHARE_FONT_LOAD_SPECS = [
+  '500 32px Archivo',
+  '700 32px Archivo',
+  '800 32px Archivo',
+  '900 32px Archivo',
+  '700 20px "Space Mono"',
+];
+
+const SHARE_FONT_STYLESHEET_ID = 'sotoy-share-card-fonts';
+const SHARE_FONT_STYLESHEET_URL =
+  'https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800;900&family=Space+Mono:wght@700&display=swap';
+
+const ensureShareFontStylesheet = async (): Promise<void> => {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById(
+    SHARE_FONT_STYLESHEET_ID
+  ) as HTMLLinkElement | null;
+  if (existing) {
+    if (existing.dataset.loaded === 'true' || existing.dataset.failed === 'true') {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const done = () => resolve();
+      existing.addEventListener('load', done, { once: true });
+      existing.addEventListener('error', done, { once: true });
+      setTimeout(done, 5000);
+    });
+    return;
+  }
+
+  const link = document.createElement('link');
+  link.id = SHARE_FONT_STYLESHEET_ID;
+  link.rel = 'stylesheet';
+  link.href = SHARE_FONT_STYLESHEET_URL;
+  await new Promise<void>((resolve) => {
+    const done = () => resolve();
+    link.addEventListener(
+      'load',
+      () => {
+        link.dataset.loaded = 'true';
+        done();
+      },
+      { once: true }
+    );
+    link.addEventListener(
+      'error',
+      () => {
+        link.dataset.failed = 'true';
+        done();
+      },
+      { once: true }
+    );
+    setTimeout(done, 5000);
+    document.head.appendChild(link);
+  });
+};
+
+export const ensureShareFontsLoaded = async (): Promise<void> => {
+  if (typeof document === 'undefined') return;
+  const fontSet = (document as any).fonts;
+  if (!fontSet) return;
+  try {
+    await ensureShareFontStylesheet();
+    if (typeof fontSet.load === 'function') {
+      await Promise.all(
+        SHARE_FONT_LOAD_SPECS.map((spec) =>
+          Promise.resolve(fontSet.load(spec)).catch(() => null)
+        )
+      );
+    }
+    if (fontSet.ready) await fontSet.ready;
+  } catch {
+    /* fall back to system fonts */
+  }
+};
+
+const createShareCanvasMeasure = (
+  ctx: CanvasRenderingContext2D
+): ShareCardMeasure => (font, text) => {
+  ctx.save();
+  ctx.font = font;
+  const width = ctx.measureText(text).width;
+  ctx.restore();
+  return width;
+};
+
+const drawTrackedShareText = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  font: string,
+  fillStyle: string,
+  letterSpacing = 0
+) => {
+  ctx.save();
+  ctx.font = font;
+  ctx.fillStyle = fillStyle;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const trackedCtx = ctx as any;
+  if (!letterSpacing) {
+    ctx.fillText(text, x, y);
+  } else if ('letterSpacing' in trackedCtx) {
+    trackedCtx.letterSpacing = `${letterSpacing}px`;
+    ctx.fillText(text, x, y);
+    trackedCtx.letterSpacing = '0px';
+  } else {
+    let cursor = x;
+    for (const char of Array.from(text)) {
+      ctx.fillText(char, cursor, y);
+      cursor += ctx.measureText(char).width + letterSpacing;
+    }
+  }
+  ctx.restore();
+};
+
+const strokeRoundRectInside = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  border: number,
+  strokeStyle: string
+) => {
+  if (w <= 0 || h <= 0 || border <= 0) return;
+  const inset = border / 2;
+  const innerW = Math.max(0, w - border);
+  const innerH = Math.max(0, h - border);
+  const innerR = Math.max(0, radius - inset);
+  ctx.save();
+  drawRoundRectPath(ctx, x + inset, y + inset, innerW, innerH, innerR);
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = border;
+  ctx.stroke();
+  ctx.restore();
+};
+
+const drawRoundedCoverImage = (
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource & { width: number; height: number },
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number
+) => {
+  if (w <= 0 || h <= 0) return;
+  const iw = img.width || 1;
+  const ih = img.height || 1;
+  const scale = Math.max(w / iw, h / ih);
+  const sw = w / scale;
+  const sh = h / scale;
+  const sx = (iw - sw) / 2;
+  const sy = (ih - sh) / 2;
+  ctx.save();
+  drawRoundRectPath(ctx, x, y, w, h, radius);
+  ctx.clip();
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  ctx.restore();
+};
+
+/**
+ * Draws an image fully visible (contain, never cropped) inside a rounded
+ * rectangle on a dark fill. Used for the 2:3 portrait poster.
+ */
+const drawContainedRoundedImage = (
+  ctx: CanvasRenderingContext2D,
+  img: (CanvasImageSource & { width: number; height: number }) | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  background: string
+) => {
+  if (w <= 0 || h <= 0) return;
+  ctx.save();
+  drawRoundRectPath(ctx, x, y, w, h, radius);
+  ctx.fillStyle = background;
+  ctx.fill();
+  if (img) {
+    ctx.save();
+    drawRoundRectPath(ctx, x, y, w, h, radius);
+    ctx.clip();
+    const iw = img.width || 1;
+    const ih = img.height || 1;
+    const scale = Math.min(w / iw, h / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.restore();
+  }
+  ctx.restore();
+};
+
+const drawCenteredShareText = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  font: string,
+  fillStyle: string
+) => {
+  ctx.save();
+  ctx.font = font;
+  ctx.fillStyle = fillStyle;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, centerX, y);
+  ctx.restore();
+};
+
+const drawRoundAvatar = (
+  ctx: CanvasRenderingContext2D,
+  img: (CanvasImageSource & { width: number; height: number }) | null,
+  x: number,
+  y: number,
+  size: number,
+  border: number,
+  borderColor: string,
+  placeholderBg: string,
+  placeholderColor: string,
+  initial: string,
+  placeholderFont: string
+) => {
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const radius = size / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+  if (img) {
+    const iw = img.width || 1;
+    const ih = img.height || 1;
+    const scale = Math.max(size / iw, size / ih);
+    const sw = size / scale;
+    const sh = size / scale;
+    ctx.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, y, size, size);
+  } else {
+    ctx.fillStyle = placeholderBg;
+    ctx.fillRect(x, y, size, size);
+    ctx.fillStyle = placeholderColor;
+    ctx.font = placeholderFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(initial, cx, cy);
+  }
+  ctx.restore();
+
+  if (border > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(0, radius - border / 2), 0, Math.PI * 2);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = border;
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+
+/**
+ * Ticket perforation notch: a half-circle cutout whose flat edge sits on the
+ * ticket's outer edge at x = edgeX and whose curved side bulges into the
+ * ticket. Outer diameter = radius * 2 (68px). `left` is the left ticket edge
+ * (bulges right), `right` is the right ticket edge (bulges left); both use the
+ * same angles mirrored around the flat edge, so the two sides are identical
+ * mirrors. The pink fill (#ff2e7e, same as the card background) covers the
+ * ticket's 6px border at the cutout; the 6px black arc is stroked only on the
+ * curved side (butt caps finish flush on the flat edge), so the ticket
+ * outline flows into the arc.
+ */
+const drawTicketNotch = (
+  ctx: CanvasRenderingContext2D,
+  edgeX: number,
+  lineY: number,
+  radius: number,
+  border: number,
+  side: 'left' | 'right'
+) => {
+  const startAngle = side === 'left' ? -Math.PI / 2 : Math.PI / 2;
+  const endAngle = side === 'left' ? Math.PI / 2 : (Math.PI * 3) / 2;
+  ctx.save();
+  // Half-disc fill (flat edge on the ticket's outer edge).
+  ctx.beginPath();
+  ctx.moveTo(edgeX, lineY);
+  ctx.arc(edgeX, lineY, radius, startAngle, endAngle, false);
+  ctx.closePath();
+  ctx.fillStyle = '#ff2e7e';
+  ctx.fill();
+  // Curved-side-only border, inset so the outer arc reaches `radius`.
+  if (border > 0) {
+    ctx.beginPath();
+    ctx.arc(edgeX, lineY, Math.max(0, radius - border / 2), startAngle, endAngle, false);
+    ctx.strokeStyle = '#0a0a0a';
+    ctx.lineWidth = border;
+    ctx.lineCap = 'butt';
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+interface VisibleImageBounds {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
+
+/**
+ * Finds the non-transparent bounds of an image in natural pixels so the
+ * visible artwork can be drawn without transparent padding or distortion.
+ */
+const getVisibleImageBounds = (
+  img: CanvasImageSource & {
+    width?: number;
+    height?: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
+  },
+  createCanvas?: (w: number, h: number) => any
+): VisibleImageBounds => {
+  const source = img as any;
+  const naturalW = Math.round(Number(source.naturalWidth || source.width || 0));
+  const naturalH = Math.round(Number(source.naturalHeight || source.height || 0));
+  if (naturalW <= 0 || naturalH <= 0) return { sx: 0, sy: 0, sw: 1, sh: 1 };
+
+  const fallback = (): VisibleImageBounds => {
+    // Known visible bounds of public/sotoy-logo-full.webp (616 x 225).
+    if (naturalW === 616 && naturalH === 225) {
+      return { sx: 20, sy: 51, sw: 574, sh: 125 };
+    }
+    return { sx: 0, sy: 0, sw: naturalW, sh: naturalH };
+  };
+
+  try {
+    const probe = createCanvas
+      ? createCanvas(naturalW, naturalH)
+      : typeof document !== 'undefined'
+        ? document.createElement('canvas')
+        : null;
+    if (!probe) return fallback();
+    if (probe.width !== naturalW) probe.width = naturalW;
+    if (probe.height !== naturalH) probe.height = naturalH;
+    const probeCtx = probe.getContext('2d', {
+      willReadFrequently: true,
+    }) as CanvasRenderingContext2D | null;
+    if (!probeCtx || typeof probeCtx.getImageData !== 'function') return fallback();
+    probeCtx.clearRect(0, 0, naturalW, naturalH);
+    probeCtx.drawImage(img as any, 0, 0, naturalW, naturalH);
+    const pixels = probeCtx.getImageData(0, 0, naturalW, naturalH).data;
+    let minX = naturalW;
+    let minY = naturalH;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < naturalH; y += 1) {
+      const rowOffset = y * naturalW * 4;
+      for (let x = 0; x < naturalW; x += 1) {
+        if (pixels[rowOffset + x * 4 + 3] > 0) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return fallback();
+    return {
+      sx: minX,
+      sy: minY,
+      sw: maxX - minX + 1,
+      sh: maxY - minY + 1,
+    };
+  } catch {
+    return fallback();
+  }
+};
+
+/**
+ * Rating card background: solid #ff2e7e, 24 sunburst rays (#ff4c93, 7.5deg
+ * wide every 15deg) centered on the ticket, and a soft radial white glow
+ * (alpha 0.22 at canvas center -> 0 at the edges).
+ */
+const drawFilmRatingBackground = (
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  ticket: { x: number; y: number; w: number; h: number }
+) => {
+  ctx.save();
+  ctx.fillStyle = '#ff2e7e';
+  ctx.fillRect(0, 0, width, height);
+
+  const centerX = ticket.x + ticket.w / 2;
+  const centerY = ticket.y + ticket.h / 2;
+  const rayReach =
+    Math.max(
+      Math.hypot(centerX, centerY),
+      Math.hypot(width - centerX, centerY),
+      Math.hypot(centerX, height - centerY),
+      Math.hypot(width - centerX, height - centerY)
+    ) + 2;
+  const rayCount = 24;
+  const rayStepRad = (15 * Math.PI) / 180;
+  const rayWidthRad = (7.5 * Math.PI) / 180;
+  ctx.fillStyle = '#ff4c93';
+  for (let i = 0; i < rayCount; i += 1) {
+    const start = i * rayStepRad;
+    const end = start + rayWidthRad;
+    ctx.beginPath();
+    ctx.moveTo(centerX, centerY);
+    ctx.arc(centerX, centerY, rayReach, start, end);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const glowRadius = Math.hypot(width / 2, height / 2);
+  const glow = ctx.createRadialGradient(
+    width / 2,
+    height / 2,
+    0,
+    width / 2,
+    height / 2,
+    glowRadius
+  );
+  glow.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+};
+
+export interface ArticleShareCanvasDeps {
+  loadImage: (
+    src: string
+  ) => Promise<CanvasImageSource & { width: number; height: number }>;
+  createCanvas?: (w: number, h: number) => any;
+}
+
+// (B) ARTICLE CARD — light editorial canvas renderer (preview + export).
+export const renderArticleShareCanvas = async (
+  data: ShareData,
+  format: 'story' | 'feed' = 'story',
+  deps: ArticleShareCanvasDeps
+): Promise<any> => {
+  await ensureShareFontsLoaded();
+
+  const width = 1080;
+  const height = format === 'feed' ? 1440 : 1920;
+  const canvas: any = deps.createCanvas
+    ? deps.createCanvas(width, height)
+    : (() => {
+        const el = document.createElement('canvas');
+        el.width = width;
+        el.height = height;
+        return el;
+      })();
+  const ctx: CanvasRenderingContext2D = canvas.getContext('2d');
+  const measure = createShareCanvasMeasure(ctx);
+
+  const layout = buildArticleCardLayout(
+    {
+      title: data.title,
+      excerpt: data.text,
+      category: data.category,
+      authorName: data.authorName,
+      readTimeText: formatArticleReadTime(data.readTime, data.meta),
+    },
+    format,
+    measure
+  );
+
+  const coverUrl = data.image || data.imageUrl || '';
+  const [logoImg, coverImg, avatarImg] = await Promise.all([
+    deps.loadImage(SHARE_LOGO_PATH).catch((err) => {
+      console.warn('[SocialShareModal] Article logo load failed:', err);
+      return null;
+    }),
+    coverUrl
+      ? deps.loadImage(coverUrl).catch((err) => {
+          console.warn('[SocialShareModal] Article cover load failed:', err);
+          return null;
+        })
+      : Promise.resolve(null),
+    data.authorAvatar
+      ? deps.loadImage(data.authorAvatar).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  ctx.save();
+  ctx.fillStyle = '#f4f1ea';
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+
+  // 1. Logo only.
+  if (logoImg) {
+    ctx.drawImage(logoImg, layout.logo.x, layout.logo.y, layout.logo.w, layout.logo.h);
+  } else {
+    drawTrackedShareText(
+      ctx,
+      'SOTOY FILM',
+      layout.logo.x,
+      layout.logo.y + layout.logo.h / 2,
+      archivoFont(900, 44),
+      '#0a0a0a'
+    );
+  }
+
+  // 2. Cover image (or a calm editorial placeholder).
+  if (coverImg) {
+    drawRoundedCoverImage(
+      ctx,
+      coverImg,
+      layout.cover.x,
+      layout.cover.y,
+      layout.cover.w,
+      layout.cover.h,
+      layout.cover.radius
+    );
+  } else {
+    ctx.save();
+    drawRoundRectPath(
+      ctx,
+      layout.cover.x,
+      layout.cover.y,
+      layout.cover.w,
+      layout.cover.h,
+      layout.cover.radius
+    );
+    ctx.fillStyle = '#e4dfd4';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. Category line with rule.
+  if (layout.category.visible) {
+    ctx.save();
+    ctx.fillStyle = '#c2185b';
+    ctx.fillRect(
+      layout.category.ruleX,
+      layout.category.ruleY,
+      layout.category.ruleW,
+      layout.category.ruleH
+    );
+    ctx.restore();
+    drawTrackedShareText(
+      ctx,
+      layout.category.text,
+      layout.category.textX,
+      layout.category.y + layout.category.height / 2,
+      archivoFont(700, layout.category.fontSize),
+      '#c2185b',
+      layout.category.letterSpacing
+    );
+  }
+
+  // 4. Title, always fully visible.
+  layout.title.lines.forEach((line, index) => {
+    drawTrackedShareText(
+      ctx,
+      line,
+      layout.title.x,
+      layout.title.y + index * layout.title.lineHeight + layout.title.lineHeight / 2,
+      archivoFont(800, layout.title.fontSize),
+      '#0a0a0a',
+      layout.title.letterSpacing
+    );
+  });
+
+  // 5. Excerpt, always fully visible (never mid-sentence).
+  if (layout.excerpt.visible) {
+    layout.excerpt.lines.forEach((line, index) => {
+      drawTrackedShareText(
+        ctx,
+        line,
+        layout.excerpt.x,
+        layout.excerpt.y +
+          index * layout.excerpt.lineHeight +
+          layout.excerpt.lineHeight / 2,
+        archivoFont(500, layout.excerpt.fontSize),
+        '#3a3d46',
+        0
+      );
+    });
+  }
+
+  // 6. Divider.
+  ctx.save();
+  ctx.fillStyle = '#d8d3c8';
+  ctx.fillRect(layout.divider.x, layout.divider.y, layout.divider.w, layout.divider.h);
+  ctx.restore();
+
+  // 7. Author row.
+  const authorInitial = (data.authorName || 'S').trim().charAt(0).toUpperCase() || 'S';
+  drawRoundAvatar(
+    ctx,
+    avatarImg,
+    layout.author.avatarX,
+    layout.author.avatarY,
+    layout.author.avatarSize,
+    layout.author.avatarBorder,
+    'rgba(128,128,128,.5)',
+    '#e4dfd4',
+    '#0a0a0a',
+    authorInitial,
+    archivoFont(800, 24)
+  );
+  const authorCenterY = layout.author.y + layout.author.height / 2;
+  let authorCursorX = layout.author.textX;
+  if (layout.author.authorText) {
+    drawTrackedShareText(
+      ctx,
+      layout.author.authorText,
+      authorCursorX,
+      authorCenterY,
+      archivoFont(700, layout.author.fontSize),
+      '#0a0a0a',
+      0
+    );
+    ctx.save();
+    ctx.font = archivoFont(700, layout.author.fontSize);
+    authorCursorX += ctx.measureText(layout.author.authorText).width;
+    ctx.restore();
+  }
+  if (layout.author.metaText) {
+    drawTrackedShareText(
+      ctx,
+      layout.author.metaText,
+      authorCursorX,
+      authorCenterY,
+      archivoFont(500, layout.author.fontSize),
+      '#5a5e6a',
+      0
+    );
+  }
+
+  return canvas;
+};
+
+const resolveFilmWriterNames = (
+  data: ShareData,
+  films: Array<{
+    title?: string;
+    writer?: string;
+    crewDetails?: Array<{ name?: string; job?: string; department?: string }>;
+  }>
+): string[] => {
+  const title = data.filmTitle || data.taggedFilmTitle;
+  const film = title ? films.find((entry) => entry.title === title) : undefined;
+  const credits =
+    data.filmCredits && data.filmCredits.length > 0
+      ? data.filmCredits
+      : film?.crewDetails;
+  const fromCredits = extractWriterNames(credits, 2);
+  if (fromCredits.length > 0) return fromCredits;
+  const rawWriter = data.filmWriter || film?.writer;
+  return rawWriter ? splitCreditNames(rawWriter, 2) : [];
+};
+
+export interface FilmTicketCanvasInput {
+  data: ShareData;
+  displayScore: number;
+  hasScore: boolean;
+  format: 'story' | 'feed';
+  posterUrl?: string;
+  reviewerAvatarUrl?: string;
+  writerNames?: string[];
+}
+
+/**
+ * Returns the portrait poster URL when the film has a real poster_path.
+ * The TMDB mapper falls back to a landscape Unsplash placeholder when
+ * poster_path is missing; that placeholder (and an empty field) must keep the
+ * legacy landscape layout instead of the 2:3 portrait poster ticket.
+ */
+const getPortraitFilmPosterSrc = (filmPoster?: string): string => {
+  const value = typeof filmPoster === 'string' ? filmPoster.trim() : '';
+  if (!value) return '';
+  if (value.includes('photo-1489599849927-2ee91cede3ba')) return '';
+  return value;
+};
+
+// (A2) FILM RATING CARD — portrait-poster ticket renderer.
+const renderPortraitFilmTicketCanvas = async (params: {
+  canvas: any;
+  ctx: CanvasRenderingContext2D;
+  measure: ShareCardMeasure;
+  input: FilmTicketCanvasInput;
+  width: number;
+  height: number;
+  posterSrc: string;
+  reviewerName: string;
+  reviewerRole: string;
+  hasReviewer: boolean;
+  directorNames: string[];
+  writerNames: string[];
+  deps: ArticleShareCanvasDeps;
+}): Promise<any> => {
+  const {
+    canvas,
+    ctx,
+    measure,
+    input,
+    width,
+    height,
+    posterSrc,
+    reviewerName,
+    reviewerRole,
+    hasReviewer,
+    directorNames,
+    writerNames,
+    deps,
+  } = params;
+  const { data, displayScore, hasScore, format } = input;
+
+  const layout = buildPortraitFilmTicketLayout(
+    {
+      title: data.filmTitle || data.title || '',
+      year: data.filmYear,
+      genres: data.filmGenres || [],
+      directorNames,
+      writerNames,
+      hasScore,
+      displayScore,
+      hasReviewer,
+      reviewerName: reviewerName || 'Pengulas Sotoy',
+      reviewerRole,
+    },
+    format,
+    measure
+  );
+
+  const avatarSrc =
+    input.reviewerAvatarUrl || data.reviewerAvatar || data.authorAvatar;
+  const [logoImg, posterImg, avatarImg] = await Promise.all([
+    deps.loadImage(SHARE_LOGO_PATH).catch((err) => {
+      console.warn('[SocialShareModal] Film logo load failed:', err);
+      return null;
+    }),
+    deps.loadImage(posterSrc).catch((err) => {
+      console.warn('[SocialShareModal] Film poster load failed:', err);
+      return null;
+    }),
+    hasReviewer && avatarSrc
+      ? deps.loadImage(avatarSrc).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  // Card background: #ff2e7e fill, sunburst centered on ticket, soft glow.
+  drawFilmRatingBackground(ctx, width, height, layout.ticket);
+
+  // Logo: trim transparent padding from the natural image, then draw the
+  // visible artwork 320px wide with proportional height, centered horizontally
+  // and kept at least 30px above the ticket (ticket itself is untouched).
+  const logoVisibleW = 320;
+  const logoMinGap = 30;
+  if (logoImg) {
+    const visible = getVisibleImageBounds(logoImg, deps.createCanvas);
+    const logoH = logoVisibleW * (visible.sh / visible.sw);
+    const logoX = (width - logoVisibleW) / 2;
+    const logoY = layout.ticket.y - logoMinGap - logoH;
+    ctx.drawImage(
+      logoImg,
+      visible.sx,
+      visible.sy,
+      visible.sw,
+      visible.sh,
+      logoX,
+      logoY,
+      logoVisibleW,
+      logoH
+    );
+  } else {
+    drawCenteredShareText(
+      ctx,
+      'SOTOY FILM',
+      layout.logo.x + layout.logo.w / 2,
+      layout.logo.y + layout.logo.h / 2,
+      archivoFont(900, 40),
+      '#0a0a0a'
+    );
+  }
+
+  // Ticket is drawn on an offscreen canvas so the notches can be punched out
+  // with destination-out (letting the sunburst/glow background show through),
+  // then composited onto the card.
+  const ticketCanvas: any = deps.createCanvas
+    ? deps.createCanvas(width, height)
+    : (() => {
+        const el = document.createElement('canvas');
+        el.width = width;
+        el.height = height;
+        return el;
+      })();
+  if (ticketCanvas.width !== width) ticketCanvas.width = width;
+  if (ticketCanvas.height !== height) ticketCanvas.height = height;
+  const tctx: CanvasRenderingContext2D = ticketCanvas.getContext('2d');
+
+  // Ticket: white, radius 32 (scaled), no border, no shadow.
+  tctx.save();
+  drawRoundRectPath(
+    tctx,
+    layout.ticket.x,
+    layout.ticket.y,
+    layout.ticket.w,
+    layout.ticket.h,
+    layout.ticket.radius
+  );
+  tctx.fillStyle = '#ffffff';
+  tctx.fill();
+  tctx.restore();
+
+  // 1. Poster, full 2:3 (contain on dark fill, never cropped).
+  drawContainedRoundedImage(
+    tctx,
+    posterImg,
+    layout.poster.x,
+    layout.poster.y,
+    layout.poster.w,
+    layout.poster.h,
+    layout.poster.radius,
+    layout.poster.bg
+  );
+
+  // 2. Title, centered.
+  layout.title.lines.forEach((line, index) => {
+    drawCenteredShareText(
+      tctx,
+      line,
+      layout.title.centerX,
+      layout.title.y + index * layout.title.lineHeight + layout.title.lineHeight / 2,
+      archivoFont(900, layout.title.fontSize),
+      '#0a0a0a'
+    );
+  });
+
+  // 3. Chips: year + genres that fit on one row.
+  layout.chips.items.forEach((chip) => {
+    tctx.save();
+    drawRoundRectPath(tctx, chip.x, chip.y, chip.w, chip.h, chip.radius);
+    tctx.fillStyle = chip.bg;
+    tctx.fill();
+    tctx.restore();
+    strokeRoundRectInside(
+      tctx,
+      chip.x,
+      chip.y,
+      chip.w,
+      chip.h,
+      chip.radius,
+      chip.border,
+      '#0a0a0a'
+    );
+    drawCenteredShareText(
+      tctx,
+      chip.text,
+      chip.x + chip.w / 2,
+      chip.y + chip.h / 2,
+      archivoFont(800, chip.fontSize),
+      chip.textColor
+    );
+  });
+
+  // 4. Director / writer credits in two centered columns.
+  layout.credits.columns.forEach((column) => {
+    drawTrackedShareText(
+      tctx,
+      column.label,
+      column.labelX,
+      column.labelY + column.labelHeight / 2,
+      archivoFont(800, column.labelFontSize),
+      '#c2185b',
+      column.labelLetterSpacing
+    );
+    column.nameLines.forEach((line, index) => {
+      drawCenteredShareText(
+        tctx,
+        line,
+        column.centerX,
+        column.nameTop + index * column.nameLineHeight + column.nameLineHeight / 2,
+        archivoFont(700, column.nameFontSize),
+        '#0a0a0a'
+      );
+    });
+  });
+
+  // 5. Perforation: dashed line from notch to notch.
+  const perf = layout.perforation;
+  tctx.save();
+  tctx.beginPath();
+  tctx.setLineDash([perf.dashOn, perf.dashOff]);
+  tctx.lineWidth = perf.lineWidth;
+  tctx.strokeStyle = '#0a0a0a';
+  tctx.moveTo(perf.lineX1, perf.lineY);
+  tctx.lineTo(perf.lineX2, perf.lineY);
+  tctx.stroke();
+  tctx.restore();
+
+  // 6. Bottom row: score box (yellow, no rotation, no shadow).
+  const sb = layout.scoreBox;
+  tctx.save();
+  drawRoundRectPath(tctx, sb.x, sb.y, sb.w, sb.h, sb.radius);
+  tctx.fillStyle = sb.bg;
+  tctx.fill();
+  tctx.restore();
+  strokeRoundRectInside(
+    tctx,
+    sb.x,
+    sb.y,
+    sb.w,
+    sb.h,
+    sb.radius,
+    sb.border,
+    '#0a0a0a'
+  );
+  if (sb.hasScore) {
+    tctx.save();
+    tctx.fillStyle = '#0a0a0a';
+    tctx.textAlign = 'left';
+    tctx.textBaseline = 'middle';
+    tctx.font = archivoFont(900, sb.scoreFontSize);
+    tctx.fillText(sb.scoreText, sb.scoreTextX, sb.centerY);
+    const scoreWidth = tctx.measureText(sb.scoreText).width;
+    tctx.font = archivoFont(800, sb.denomFontSize);
+    tctx.fillText(sb.denomText, sb.scoreTextX + scoreWidth + sb.scoreGap, sb.centerY);
+    tctx.restore();
+  } else {
+    drawCenteredShareText(
+      tctx,
+      sb.emptyText,
+      sb.centerX,
+      sb.centerY,
+      archivoFont(800, sb.emptyFontSize),
+      '#0a0a0a'
+    );
+  }
+
+  // 7. Reviewer right side (vertically centered with the score box).
+  const rv = layout.reviewer;
+  if (rv.visible) {
+    const reviewerInitial = rv.nameText.trim().charAt(0).toUpperCase() || 'S';
+    drawRoundAvatar(
+      tctx,
+      avatarImg,
+      rv.avatarX,
+      rv.avatarY,
+      rv.avatarSize,
+      rv.avatarBorder,
+      '#0a0a0a',
+      '#ffd60a',
+      '#0a0a0a',
+      reviewerInitial,
+      archivoFont(800, Math.round(rv.avatarSize * 0.44))
+    );
+    rv.nameLines.forEach((line, index) => {
+      drawTrackedShareText(
+        tctx,
+        line,
+        rv.textX,
+        rv.textTop + index * rv.nameLineHeight + rv.nameLineHeight / 2,
+        archivoFont(800, rv.nameFontSize),
+        '#0a0a0a',
+        0
+      );
+    });
+    rv.roleLines.forEach((line, index) => {
+      drawTrackedShareText(
+        tctx,
+        line,
+        rv.textX,
+        rv.roleTop + index * rv.roleLineHeight + rv.roleLineHeight / 2,
+        archivoFont(800, rv.roleFontSize),
+        '#c2185b',
+        0
+      );
+    });
+  }
+
+  // Cut the ticket notches out of the offscreen ticket (real transparency),
+  // then composite the ticket onto the card over the background.
+  tctx.save();
+  tctx.globalCompositeOperation = 'destination-out';
+  tctx.fillStyle = '#000000';
+  [perf.leftCircleX, perf.rightCircleX].forEach((circleX) => {
+    tctx.beginPath();
+    tctx.arc(circleX, perf.centerY, perf.circleRadius, 0, Math.PI * 2);
+    tctx.closePath();
+    tctx.fill();
+  });
+  tctx.restore();
+  ctx.drawImage(ticketCanvas, 0, 0);
+
+  return canvas;
+};
+
+// (A) FILM RATING CARD — movie-ticket canvas renderer (preview + export).
+export const renderFilmTicketCanvas = async (
+  input: FilmTicketCanvasInput,
+  deps: ArticleShareCanvasDeps
+): Promise<any> => {
+  await ensureShareFontsLoaded();
+
+  const { data, displayScore, hasScore, format, posterUrl } = input;
+  const width = 1080;
+  const height = format === 'feed' ? 1440 : 1920;
+  const canvas: any = deps.createCanvas
+    ? deps.createCanvas(width, height)
+    : (() => {
+        const el = document.createElement('canvas');
+        el.width = width;
+        el.height = height;
+        return el;
+      })();
+  const ctx: CanvasRenderingContext2D = canvas.getContext('2d');
+  const measure = createShareCanvasMeasure(ctx);
+
+  const reviewerName = String(data.reviewerName || '').trim();
+  const reviewerRole = stripRoleDescription(data.reviewerRole);
+  const hasReviewer = Boolean(reviewerName);
+  const directorNames = splitCreditNames(data.filmDirector, 2);
+  let writerNames =
+    input.writerNames && input.writerNames.length > 0
+      ? input.writerNames.slice(0, 2)
+      : extractWriterNames(data.filmCredits || [], 2);
+  if (writerNames.length === 0 && data.filmWriter) {
+    writerNames = splitCreditNames(data.filmWriter, 2);
+  }
+
+  // Portrait poster_path: full 2:3 poster ticket layout. Without a poster_path
+  // (empty or landscape fallback placeholder) keep the landscape layout.
+  const portraitPosterSrc = getPortraitFilmPosterSrc(data.filmPoster);
+  if (portraitPosterSrc) {
+    return renderPortraitFilmTicketCanvas({
+      canvas,
+      ctx,
+      measure,
+      input,
+      width,
+      height,
+      posterSrc: portraitPosterSrc,
+      reviewerName,
+      reviewerRole,
+      hasReviewer,
+      directorNames,
+      writerNames,
+      deps,
+    });
+  }
+
+  const layout = buildFilmTicketLayout(
+    {
+      title: data.filmTitle || data.title || '',
+      year: data.filmYear,
+      genres: data.filmGenres || [],
+      directorNames,
+      writerNames,
+      hasScore,
+      displayScore,
+      hasReviewer,
+      reviewerName: reviewerName || 'Pengulas Sotoy',
+      reviewerRole,
+    },
+    format,
+    measure
+  );
+
+  const posterSrc =
+    posterUrl || data.filmPoster || data.image || data.imageUrl || data.filmBackdrop;
+  const avatarSrc =
+    input.reviewerAvatarUrl || data.reviewerAvatar || data.authorAvatar;
+
+  const [logoImg, posterImg, avatarImg] = await Promise.all([
+    deps.loadImage(SHARE_LOGO_PATH).catch((err) => {
+      console.warn('[SocialShareModal] Film logo load failed:', err);
+      return null;
+    }),
+    posterSrc
+      ? deps.loadImage(posterSrc).catch((err) => {
+          console.warn('[SocialShareModal] Film poster load failed:', err);
+          return null;
+        })
+      : Promise.resolve(null),
+    hasReviewer && avatarSrc
+      ? deps.loadImage(avatarSrc).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  // Card background.
+  ctx.save();
+  ctx.fillStyle = '#ff2e7e';
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+
+  // Header: logo left.
+  if (logoImg) {
+    ctx.drawImage(
+      logoImg,
+      layout.header.logo.x,
+      layout.header.logo.y,
+      layout.header.logo.w,
+      layout.header.logo.h
+    );
+  } else {
+    drawTrackedShareText(
+      ctx,
+      'SOTOY FILM',
+      layout.header.logo.x,
+      layout.header.logo.y + layout.header.logo.h / 2,
+      archivoFont(900, 46),
+      '#0a0a0a'
+    );
+  }
+
+  // Header: rotated "SKOR & ULASAN" pill right.
+  ctx.save();
+  ctx.translate(layout.header.pill.centerX, layout.header.pill.centerY);
+  ctx.rotate((layout.header.pill.rotationDeg * Math.PI) / 180);
+  drawRoundRectPath(
+    ctx,
+    -layout.header.pill.w / 2,
+    -layout.header.pill.h / 2,
+    layout.header.pill.w,
+    layout.header.pill.h,
+    layout.header.pill.h / 2
+  );
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fill();
+  ctx.fillStyle = '#ffd60a';
+  ctx.font = archivoFont(800, layout.header.pill.fontSize);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SKOR & ULASAN', 0, 0);
+  ctx.restore();
+
+  // Ticket shadow + white ticket.
+  ctx.save();
+  drawRoundRectPath(
+    ctx,
+    layout.ticket.x + layout.ticket.shadowDx,
+    layout.ticket.y + layout.ticket.shadowDy,
+    layout.ticket.w,
+    layout.ticket.h,
+    layout.ticket.radius
+  );
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  drawRoundRectPath(
+    ctx,
+    layout.ticket.x,
+    layout.ticket.y,
+    layout.ticket.w,
+    layout.ticket.h,
+    layout.ticket.radius
+  );
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+  strokeRoundRectInside(
+    ctx,
+    layout.ticket.x,
+    layout.ticket.y,
+    layout.ticket.w,
+    layout.ticket.h,
+    layout.ticket.radius,
+    layout.ticket.border,
+    '#0a0a0a'
+  );
+
+  // 1. Poster (flex area).
+  if (posterImg && layout.poster.h > 0) {
+    drawRoundedCoverImage(
+      ctx,
+      posterImg,
+      layout.poster.x,
+      layout.poster.y,
+      layout.poster.w,
+      layout.poster.h,
+      layout.poster.radius
+    );
+  } else if (layout.poster.h > 0) {
+    ctx.save();
+    drawRoundRectPath(
+      ctx,
+      layout.poster.x,
+      layout.poster.y,
+      layout.poster.w,
+      layout.poster.h,
+      layout.poster.radius
+    );
+    ctx.fillStyle = '#0a0a0a';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 2. Title.
+  layout.title.lines.forEach((line, index) => {
+    drawTrackedShareText(
+      ctx,
+      line,
+      layout.title.x,
+      layout.title.y + index * layout.title.lineHeight + layout.title.lineHeight / 2,
+      archivoFont(900, layout.title.fontSize),
+      '#0a0a0a',
+      layout.title.letterSpacing
+    );
+  });
+
+  // 3. Chips.
+  layout.chips.items.forEach((chip) => {
+    ctx.save();
+    ctx.translate(chip.centerX, chip.centerY);
+    ctx.rotate((chip.rotationDeg * Math.PI) / 180);
+    drawRoundRectPath(ctx, -chip.w / 2, -chip.h / 2, chip.w, chip.h, chip.h / 2);
+    ctx.fillStyle = chip.bg;
+    ctx.fill();
+    strokeRoundRectInside(
+      ctx,
+      -chip.w / 2,
+      -chip.h / 2,
+      chip.w,
+      chip.h,
+      chip.h / 2,
+      4,
+      '#0a0a0a'
+    );
+    ctx.fillStyle = '#0a0a0a';
+    ctx.font = archivoFont(800, chip.fontSize);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(chip.text, 0, 0);
+    ctx.restore();
+  });
+
+  // 4. Credits: SUTRADARA / PENULIS.
+  layout.credits.columns.forEach((column) => {
+    ctx.save();
+    drawRoundRectPath(
+      ctx,
+      column.x,
+      column.y,
+      column.labelWidth,
+      column.labelHeight,
+      6
+    );
+    ctx.fillStyle = '#0a0a0a';
+    ctx.fill();
+    ctx.restore();
+    drawTrackedShareText(
+      ctx,
+      column.label,
+      column.x + 12,
+      column.y + column.labelHeight / 2,
+      spaceMonoFont(20),
+      '#ffffff',
+      3
+    );
+    column.nameLines.forEach((line, index) => {
+      drawTrackedShareText(
+        ctx,
+        line,
+        column.nameX,
+        column.nameTop +
+          index * column.nameLineHeight +
+          column.nameLineHeight / 2,
+        archivoFont(800, column.nameFontSize),
+        '#0a0a0a',
+        0
+      );
+    });
+  });
+
+  // 5. Perforation: dashed line from arc to arc between two mirrored
+  // half-circle notches (flat edges flush with the ticket's outer edges).
+  ctx.save();
+  ctx.beginPath();
+  ctx.setLineDash([12, 8]);
+  ctx.lineWidth = layout.perforation.lineWidth;
+  ctx.strokeStyle = '#0a0a0a';
+  ctx.moveTo(layout.perforation.lineX1, layout.perforation.lineY);
+  ctx.lineTo(layout.perforation.lineX2, layout.perforation.lineY);
+  ctx.stroke();
+  ctx.restore();
+  drawTicketNotch(
+    ctx,
+    layout.perforation.notchLeftX,
+    layout.perforation.lineY,
+    layout.perforation.notchRadius,
+    layout.perforation.notchBorder,
+    'left'
+  );
+  drawTicketNotch(
+    ctx,
+    layout.perforation.notchRightX,
+    layout.perforation.lineY,
+    layout.perforation.notchRadius,
+    layout.perforation.notchBorder,
+    'right'
+  );
+
+  // 6. Stub row: score box.
+  const sb = layout.stub.scoreBox;
+  ctx.save();
+  ctx.translate(sb.centerX, sb.centerY);
+  ctx.rotate((sb.rotationDeg * Math.PI) / 180);
+  drawRoundRectPath(
+    ctx,
+    -sb.w / 2 + sb.shadowDx,
+    -sb.h / 2 + sb.shadowDy,
+    sb.w,
+    sb.h,
+    sb.radius
+  );
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fill();
+  drawRoundRectPath(ctx, -sb.w / 2, -sb.h / 2, sb.w, sb.h, sb.radius);
+  ctx.fillStyle = '#ffd60a';
+  ctx.fill();
+  strokeRoundRectInside(
+    ctx,
+    -sb.w / 2,
+    -sb.h / 2,
+    sb.w,
+    sb.h,
+    sb.radius,
+    sb.border,
+    '#0a0a0a'
+  );
+  if (sb.hasScore) {
+    const startX = -sb.w / 2 + sb.border + sb.padX;
+    ctx.fillStyle = '#0a0a0a';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = archivoFont(900, sb.scoreFontSize);
+    ctx.fillText(sb.scoreText, startX, 0);
+    const scoreWidth = ctx.measureText(sb.scoreText).width;
+    ctx.font = archivoFont(800, sb.denomFontSize);
+    ctx.fillText(sb.denomText, startX + scoreWidth + 4, 0);
+  } else {
+    ctx.fillStyle = '#0a0a0a';
+    ctx.font = archivoFont(800, sb.emptyFontSize);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sb.emptyText, 0, 0);
+  }
+  ctx.restore();
+
+  // Stub row: reviewer (right side, vertically centred with the score box).
+  const rv = layout.stub.reviewer;
+  if (rv.visible) {
+    const reviewerInitial =
+      rv.nameText.trim().charAt(0).toUpperCase() || 'S';
+    // Same-size round placeholder with the initial when there is no avatar image.
+    drawRoundAvatar(
+      ctx,
+      avatarImg,
+      rv.avatarX,
+      rv.avatarY,
+      rv.avatarSize,
+      rv.avatarBorder,
+      '#0a0a0a',
+      '#ffd60a',
+      '#0a0a0a',
+      reviewerInitial,
+      archivoFont(800, Math.round(rv.avatarSize * 0.44))
+    );
+    rv.nameLines.forEach((line, index) => {
+      drawTrackedShareText(
+        ctx,
+        line,
+        rv.textX,
+        rv.nameTop + index * rv.nameLineHeight + rv.nameLineHeight / 2,
+        archivoFont(800, rv.nameFontSize),
+        '#0a0a0a',
+        0
+      );
+    });
+    if (rv.roleText) {
+      drawTrackedShareText(
+        ctx,
+        rv.roleText,
+        rv.textX,
+        rv.roleTop + rv.roleLineHeight / 2,
+        archivoFont(800, rv.roleFontSize),
+        '#c2185b',
+        0
+      );
+    }
+  }
+
+  return canvas;
+};
+
 /**
  * Builds the single BuzzCardInput used by both the live preview and the
  * downloaded PNG. Keeping this in one place guarantees the two never diverge.
@@ -436,379 +1845,8 @@ export const buildBuzzCardInput = (data: ShareData): BuzzCardInput => {
   };
 };
 
-// =============================================================================
-// ARTICLE SHARE CANVAS
-// One renderer for the 9:16 story and the 4:5 feed. The feed is the story
-// design scaled proportionally from the 1920px reference height, so the
-// approved 9:16 output stays pixel-identical while the feed never overflows.
-// =============================================================================
-
-export interface ArticleShareCanvasDeps {
-  loadImage: (
-    src: string
-  ) => Promise<CanvasImageSource & { width: number; height: number }>;
-  createCanvas?: (w: number, h: number) => any;
-}
-
-export const renderArticleShareCanvas = async (
-  data: ShareData,
-  format: 'story' | 'feed' = 'story',
-  deps: ArticleShareCanvasDeps
-): Promise<any> => {
-  if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
-    try {
-      await (document as any).fonts.ready;
-    } catch {
-      /* fall back to system fonts */
-    }
-  }
-
-  const width = 1080;
-  const height = format === 'feed' ? 1350 : 1920;
-  const s = height / 1920;
-
-  const canvas: any = deps.createCanvas
-    ? deps.createCanvas(width, height)
-    : (() => {
-        const el = document.createElement('canvas');
-        el.width = width;
-        el.height = height;
-        return el;
-      })();
-  const ctx: CanvasRenderingContext2D = canvas.getContext('2d');
-
-  // Base solid background (#0A0A0A)
-  ctx.fillStyle = '#0A0A0A';
-  ctx.fillRect(0, 0, width, height);
-
-  // 1. Background + cover: full-bleed over the top 60% of the story canvas.
-  const coverUrl = data.image || data.imageUrl;
-  const coverH = Math.round(1150 * s);
-  let coverLoaded = false;
-
-  if (coverUrl) {
-    try {
-      const coverImg = await deps.loadImage(coverUrl);
-      coverLoaded = true;
-
-      const imgAspect = coverImg.width / coverImg.height;
-      const targetAspect = width / coverH;
-
-      let sx = 0;
-      let sy = 0;
-      let sWidth = coverImg.width;
-      let sHeight = coverImg.height;
-      if (imgAspect > targetAspect) {
-        sWidth = coverImg.height * targetAspect;
-        sx = (coverImg.width - sWidth) / 2;
-      } else {
-        sHeight = coverImg.width / targetAspect;
-        sy = (coverImg.height - sHeight) / 2;
-      }
-
-      ctx.drawImage(coverImg, sx, sy, sWidth, sHeight, 0, 0, width, coverH);
-    } catch (coverErr) {
-      console.warn(
-        '[SocialShareModal] Article cover load failed for canvas, using fallback gradient:',
-        coverErr
-      );
-    }
-  }
-
-  if (!coverLoaded) {
-    const fallbackGrad = ctx.createLinearGradient(0, 0, 0, coverH);
-    fallbackGrad.addColorStop(0, '#262626');
-    fallbackGrad.addColorStop(0.5, '#0A0A0A');
-    fallbackGrad.addColorStop(1, '#0A0A0A');
-    ctx.fillStyle = fallbackGrad;
-    ctx.fillRect(0, 0, width, coverH);
-
-    const glow = ctx.createRadialGradient(
-      width / 2,
-      450 * s,
-      40 * s,
-      width / 2,
-      450 * s,
-      500 * s
-    );
-    glow.addColorStop(0, 'rgba(255, 46, 126, 0.25)');
-    glow.addColorStop(1, 'rgba(14, 16, 19, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, width, coverH);
-  }
-
-  // 2. Single continuous scrim: no seam, opaque #0A0A0A by the cover bottom.
-  const scrim = ctx.createLinearGradient(0, 0, 0, height);
-  scrim.addColorStop(0, 'rgba(14, 16, 19, 0.90)');
-  scrim.addColorStop(0.1, 'rgba(14, 16, 19, 0.50)');
-  scrim.addColorStop(0.22, 'rgba(14, 16, 19, 0.25)');
-  scrim.addColorStop(0.35, 'rgba(14, 16, 19, 0.55)');
-  scrim.addColorStop(0.48, 'rgba(14, 16, 19, 0.85)');
-  scrim.addColorStop(0.58, '#0A0A0A');
-  scrim.addColorStop(1, '#0A0A0A');
-  ctx.fillStyle = scrim;
-  ctx.fillRect(0, 0, width, height);
-
-  // 3. Top row: logo (left) + category pill (right), scaled with the canvas.
-  const topPad = 110 * s;
-  const sidePad = 60 * s;
-  const logoTargetW = 380 * s;
-  let logoTargetH = 95 * s;
-
-  try {
-    const logoImg = await deps.loadImage(
-      '/v2_sotoyfilm full logo transparent.PNG'
-    );
-    logoTargetH = logoImg.height * (logoTargetW / logoImg.width);
-    ctx.drawImage(logoImg, sidePad, topPad, logoTargetW, logoTargetH);
-  } catch (logoErr) {
-    console.warn(
-      '[SocialShareModal] Could not load /v2_sotoyfilm full logo transparent.PNG for canvas:',
-      logoErr
-    );
-    ctx.fillStyle = '#FF2E7E';
-    ctx.font = `900 ${48 * s}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.fillText('SOTOY FILM', sidePad, topPad + 58 * s);
-    logoTargetH = 80 * s;
-  }
-
-  const categoryText = (data.category || 'ARTIKEL').toUpperCase();
-  const maxPillW = width - sidePad * 2 - logoTargetW - 40 * s;
-  const pillPadX = 26 * s;
-  let pillFontSize = 28 * s;
-  let pillText = categoryText;
-  let catTextW = 0;
-
-  ctx.save();
-  while (pillFontSize >= 16 * s) {
-    ctx.font = `900 ${pillFontSize}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-    catTextW = ctx.measureText(pillText).width;
-    if (catTextW + pillPadX * 2 <= maxPillW) break;
-    pillFontSize -= 2 * s;
-  }
-
-  if (catTextW + pillPadX * 2 > maxPillW) {
-    ctx.font = `900 ${16 * s}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-    let truncated = pillText;
-    while (
-      truncated.length > 0 &&
-      ctx.measureText(`${cleanTrailingPunctuation(truncated)}...`).width +
-        pillPadX * 2 >
-        maxPillW
-    ) {
-      truncated = truncated.slice(0, -1);
-    }
-    pillText = `${cleanTrailingPunctuation(truncated)}...`;
-    catTextW = ctx.measureText(pillText).width;
-  }
-  ctx.restore();
-
-  const pillH = 60 * s;
-  const pillW = catTextW + pillPadX * 2;
-  const pillX = width - sidePad - pillW;
-  const logoCenterY = topPad + logoTargetH / 2;
-  const pillY = logoCenterY - pillH / 2;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(14, 16, 19, 0.90)';
-  ctx.strokeStyle = 'rgba(255, 46, 126, 0.45)';
-  ctx.lineWidth = 2.5 * s;
-  drawRoundRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#FF2E7E';
-  ctx.font = `900 ${pillFontSize}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(pillText, pillX + pillW / 2, pillY + pillH / 2);
-  ctx.restore();
-
-  // 4. Text block, bottom-anchored on the gradient.
-  const maxTextW = width - sidePad * 2;
-
-  const getWrappedLines = (
-    text: string,
-    maxWidth: number,
-    font: string,
-    maxLines: number = 4
-  ): string[] => {
-    if (!text) return [];
-    ctx.save();
-    ctx.font = font;
-    const words = text.split(/\s+/).filter(Boolean);
-    const lines: string[] = [];
-    let currentLine = '';
-
-    for (let i = 0; i < words.length; i++) {
-      const testLine = currentLine ? `${currentLine} ${words[i]}` : words[i];
-      const metrics = ctx.measureText(testLine);
-      if (metrics.width > maxWidth && currentLine) {
-        lines.push(currentLine);
-        currentLine = words[i];
-        if (lines.length === maxLines - 1) {
-          const remainingWords = words.slice(i).join(' ');
-          let lastLine = remainingWords;
-          while (
-            ctx.measureText(`${cleanTrailingPunctuation(lastLine)}...`).width >
-              maxWidth &&
-            lastLine.includes(' ')
-          ) {
-            lastLine = lastLine.substring(0, lastLine.lastIndexOf(' '));
-          }
-          lines.push(`${cleanTrailingPunctuation(lastLine)}...`);
-          currentLine = '';
-          break;
-        }
-      } else {
-        currentLine = testLine;
-      }
-    }
-    if (currentLine) lines.push(currentLine);
-    ctx.restore();
-    return lines.slice(0, maxLines);
-  };
-
-  const titleFont = `900 ${80 * s}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-  const titleLineH = 92 * s;
-  const titleLines = getWrappedLines(data.title || '', maxTextW, titleFont, 4);
-  const titleHeight = titleLines.length * titleLineH;
-
-  const excerptFont = `${34 * s}px 'Plus Jakarta Sans', sans-serif`;
-  const excerptLineH = 46 * s;
-  const excerptLines = data.text
-    ? getWrappedLines(data.text, maxTextW, excerptFont, 3)
-    : [];
-  const excerptGap = excerptLines.length > 0 ? 24 * s : 0;
-  const excerptHeight = excerptLines.length * excerptLineH;
-
-  const bylineStr = getArticleStoryByline(data);
-
-  let authorAvatarImg: HTMLImageElement | null = null;
-  if (data.authorAvatar) {
-    try {
-      authorAvatarImg = (await deps.loadImage(
-        data.authorAvatar
-      )) as HTMLImageElement;
-    } catch {
-      /* graceful fallback */
-    }
-  }
-
-  const hasByline = Boolean(bylineStr || authorAvatarImg);
-  const bylineGap = hasByline ? 24 * s : 0;
-  const bylineHeight = hasByline ? 48 * s : 0;
-
-  const totalContentH =
-    titleHeight + excerptGap + excerptHeight + bylineGap + bylineHeight;
-  const targetBottom = 1720 * s;
-  let yCursor = Math.max(920 * s, targetBottom - totalContentH);
-
-  ctx.textBaseline = 'top';
-
-  ctx.font = titleFont;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'left';
-  for (const line of titleLines) {
-    ctx.fillText(line, sidePad, yCursor);
-    yCursor += titleLineH;
-  }
-
-  if (excerptLines.length > 0) {
-    yCursor += excerptGap;
-    ctx.font = excerptFont;
-    ctx.fillStyle = '#D4D4D4';
-    ctx.textAlign = 'left';
-    for (const line of excerptLines) {
-      ctx.fillText(line, sidePad, yCursor);
-      yCursor += excerptLineH;
-    }
-  }
-
-  if (hasByline) {
-    yCursor += bylineGap;
-    let bylineX = sidePad;
-    const avatarSize = 44 * s;
-
-    if (authorAvatarImg) {
-      const avatarCenterY = yCursor + avatarSize / 2;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(
-        bylineX + avatarSize / 2,
-        avatarCenterY,
-        avatarSize / 2,
-        0,
-        Math.PI * 2
-      );
-      ctx.closePath();
-      ctx.clip();
-      ctx.drawImage(authorAvatarImg, bylineX, yCursor, avatarSize, avatarSize);
-      ctx.restore();
-
-      ctx.save();
-      ctx.strokeStyle = '#FF2E7E';
-      ctx.lineWidth = 2.5 * s;
-      ctx.beginPath();
-      ctx.arc(
-        bylineX + avatarSize / 2,
-        avatarCenterY,
-        avatarSize / 2,
-        0,
-        Math.PI * 2
-      );
-      ctx.stroke();
-      ctx.restore();
-
-      bylineX += avatarSize + 16 * s;
-    }
-
-    if (bylineStr) {
-      ctx.fillStyle = '#E5E5E5';
-      ctx.font = `bold ${24 * s}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-      ctx.textAlign = 'left';
-      const textOffsetY = authorAvatarImg
-        ? yCursor + (avatarSize - 24 * s) / 2
-        : yCursor + 10 * s;
-      ctx.fillText(bylineStr, bylineX, textOffsetY);
-    }
-  }
-
-  // 5. Footer: thin divider + pink accent + cyan domain.
-  const footerDividerY = height - 135 * s;
-  const footerTextY = height - 90 * s;
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-  ctx.lineWidth = 1.5 * s;
-  ctx.beginPath();
-  ctx.moveTo(sidePad, footerDividerY);
-  ctx.lineTo(width - sidePad, footerDividerY);
-  ctx.stroke();
-
-  ctx.fillStyle = '#FF2E7E';
-  ctx.font = `bold ${22 * s}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.fillText('★ Baca selengkapnya di Sotoy Film', sidePad, footerTextY);
-
-  ctx.fillStyle = '#00F0FF';
-  ctx.font = `bold ${22 * s}px 'Geist Mono', monospace`;
-  ctx.textAlign = 'right';
-  ctx.fillText('sotoyfilm.my.id', width - sidePad, footerTextY);
-
-  return canvas;
-};
-
-// =============================================================================
-// SINGLE SOURCE OF TRUTH: Film Rating Instagram Story Card (1080x1920)
-// The preview and the canvas renderer share the same text layout decisions so
-// the exported PNG keeps the exact proportions and line breaks of the modal.
-// =============================================================================
-// The rating pill is now scaled per format by buildFilmShareLayout.
-// Lucide Star path used by FilmDbCard, so the canvas star matches the preview.
-const FILM_RATING_STAR_PATH =
-  'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z';
-
+// Shared text-measure fallback / font-revision hook used by the collection
+// story preview DOM card.
 const approximateTextMeasure: TextMeasure = (font, text) => {
   const size = Number.parseInt(font.match(/(\d+)px/)?.[1] || '20', 10);
   return text.length * size * 0.56;
@@ -829,249 +1867,6 @@ const useShareFontRevision = (): number => {
   }, []);
 
   return revision;
-};
-
-interface FilmRatingStoryCardProps {
-  data: ShareData;
-  displayScore: number;
-  hasScore: boolean;
-  posterUrl?: string;
-  reviewerAvatarUrl?: string;
-  posterUrlForExport?: string;
-  reviewerAvatarUrlForExport?: string;
-  logoUrlForExport?: string;
-  format?: 'story' | 'feed';
-}
-
-export const FilmRatingStoryCard: React.FC<FilmRatingStoryCardProps> = ({
-  data,
-  displayScore,
-  hasScore,
-  posterUrl,
-  reviewerAvatarUrl,
-  posterUrlForExport,
-  reviewerAvatarUrlForExport,
-  logoUrlForExport,
-  format = 'story',
-}) => {
-  const cardHeight = format === 'feed' ? 1350 : 1920;
-  const effectivePoster = posterUrlForExport !== undefined ? posterUrlForExport : posterUrl;
-  const effectiveAvatar =
-    reviewerAvatarUrlForExport !== undefined
-      ? reviewerAvatarUrlForExport
-      : reviewerAvatarUrl || data.reviewerAvatar || data.authorAvatar;
-  const effectiveLogo = logoUrlForExport || '/v2_sotoyfilm full logo transparent.PNG';
-  const fontRevision = useShareFontRevision();
-
-  const measure = React.useMemo<TextMeasure>(() => {
-    if (typeof document === 'undefined') return approximateTextMeasure;
-    const context = document.createElement('canvas').getContext('2d');
-    if (!context) return approximateTextMeasure;
-    return (font, text) => {
-      context.font = font;
-      return context.measureText(text).width;
-    };
-  }, []);
-
-  const layout = React.useMemo(
-    () => buildFilmShareLayout(data, displayScore, hasScore, measure, format),
-    [data, displayScore, hasScore, measure, format, fontRevision]
-  );
-
-  return (
-    <div
-      className="relative w-[1080px] bg-[#0A0A0A] overflow-hidden text-center select-none"
-      style={{ width: '1080px', height: `${cardHeight}px` }}
-    >
-      {effectivePoster && (
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <img
-            src={effectivePoster}
-            alt={data.filmTitle || data.title}
-            className="w-full h-full object-cover object-top"
-          />
-        </div>
-      )}
-
-      {/* Neutral black fade for the wordmark and badge over the top of the art. */}
-      <div
-        className="absolute inset-x-0 top-0 pointer-events-none"
-        style={{
-          height: `${Math.round(320 * (format === 'feed' ? 1350 / 1920 : 1))}px`,
-          background:
-            'linear-gradient(to bottom, rgba(10, 10, 10, 0.85) 0%, rgba(10, 10, 10, 0) 100%)',
-        }}
-      />
-
-      {/* Neutral black fade blends the poster into the copy below. */}
-      <div
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background: `linear-gradient(to bottom, rgba(10, 10, 10, 0) 0%, ${getFilmShareLayoutMetrics(
-            format
-          ).scrimStops
-            .map((stop) => `${stop.color} ${Math.round(stop.at * 100)}%`)
-            .join(', ')})`,
-        }}
-      />
-
-      <div className="relative z-10 pt-[110px] px-[60px] flex items-center justify-between">
-        <img
-          src={effectiveLogo}
-          alt="Sotoy Film"
-          className="w-[380px] h-auto object-contain"
-        />
-        <div className="px-7 h-[60px] inline-flex items-center rounded-full font-black text-[28px] tracking-wider text-[#FF2E7E] bg-[#0A0A0A] border-2 border-[#FF2E7E] whitespace-nowrap uppercase">
-          SKOR & ULASAN
-        </div>
-      </div>
-
-      {/* Anchored to the card top: without an explicit top this absolutely
-          positioned wrapper inherits its static position (below the header),
-          which pushed the whole copy block out of the preview frame. */}
-      <div className="absolute inset-x-0 top-0 px-[60px] text-center">
-        <h1
-          className="absolute inset-x-0 font-display font-black text-white"
-          style={{
-            top: `${layout.titleTop}px`,
-            fontSize: `${layout.titleFontSize}px`,
-            lineHeight: `${layout.titleLineHeight}px`,
-          }}
-        >
-          {layout.titleLines.map((line, index) => (
-            <div key={`film-title-${index}`}>{line}</div>
-          ))}
-        </h1>
-
-        {layout.hasDirector && (
-          <div
-            className="absolute inset-x-0 text-slate-200 font-bold truncate"
-            style={{
-              top: `${layout.directorTop}px`,
-              fontSize: `${layout.directorFontSize}px`,
-              lineHeight: `${layout.directorLineHeight}px`,
-            }}
-          >
-            {layout.directorText}
-          </div>
-        )}
-
-        {layout.metaText && (
-          <div
-            className="absolute inset-x-0 text-[#FF2E7E] font-extrabold tracking-wide truncate"
-            style={{
-              top: `${layout.metaTop}px`,
-              fontSize: `${layout.metaFontSize}px`,
-              lineHeight: `${layout.metaLineHeight}px`,
-            }}
-          >
-            {layout.metaText}
-          </div>
-        )}
-
-        <div
-          className="absolute inset-x-0 flex justify-center"
-          style={{ top: `${layout.ratingTop}px` }}
-        >
-          <div
-            className={`inline-flex items-center justify-center border bg-[#0A0A0A] ${
-              hasScore ? 'border-[#FFD000]' : 'border-slate-600'
-            }`}
-            style={{
-              height: `${layout.rating.boxHeight}px`,
-              paddingInline: `${layout.rating.padX}px`,
-              paddingBlock: `${layout.rating.padY}px`,
-              gap: `${layout.rating.gap}px`,
-              borderWidth: `${layout.rating.border}px`,
-              borderRadius: `${layout.rating.radius}px`,
-            }}
-          >
-            {hasScore ? (
-              <>
-                <Star
-                  className="shrink-0 text-[#FFD000] fill-current"
-                  style={{
-                    width: `${layout.rating.starSize}px`,
-                    height: `${layout.rating.starSize}px`,
-                  }}
-                />
-                <span
-                  className="font-display font-black text-white leading-none tabular-nums"
-                  style={{ fontSize: `${layout.rating.scoreFont}px` }}
-                >
-                  {displayScore.toFixed(1)}
-                </span>
-                <span
-                  className="font-bold text-slate-400 leading-none"
-                  style={{ fontSize: `${layout.rating.denomFont}px` }}
-                >
-                  /10
-                </span>
-              </>
-            ) : (
-              <span
-                className="font-bold text-slate-400 leading-none"
-                style={{ fontSize: `${layout.rating.emptyFont}px` }}
-              >
-                Belum ada skor
-              </span>
-            )}
-          </div>
-        </div>
-
-        {layout.hasReviewer && (
-          <div
-            className="absolute inset-x-0 flex items-center justify-center"
-            style={{
-              top: `${layout.reviewerTop}px`,
-              height: `${layout.reviewerLineHeight}px`,
-            }}
-          >
-            {effectiveAvatar ? (
-              <div className="flex items-center justify-center gap-3 min-w-0 max-w-full">
-                <img
-                  src={effectiveAvatar}
-                  alt={data.reviewerName || 'Reviewer'}
-                  className="w-[44px] h-[44px] rounded-full object-cover border-2 border-[#FF2E7E] shrink-0"
-                />
-                <span
-                  className="text-slate-200 font-bold truncate"
-                  style={{ fontSize: `${layout.reviewerFontSize}px` }}
-                >
-                  {layout.reviewerText}
-                </span>
-              </div>
-            ) : (
-              <span
-                className="text-slate-200 font-semibold truncate max-w-full"
-                style={{ fontSize: `${layout.reviewerFontSize}px` }}
-              >
-                {layout.reviewerText}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div
-        className="absolute inset-x-0 px-[60px]"
-        style={{ top: `${layout.footerDividerY}px` }}
-      >
-        <div className="border-t border-white/15" />
-      </div>
-      <div
-        className="absolute inset-x-0 px-[60px] flex items-center justify-between"
-        style={{ top: `${layout.footerTextY}px` }}
-      >
-        <span className="text-[20px] leading-none font-bold text-[#FF2E7E]">
-          Ulas & Nilai Film di Sotoy Film
-        </span>
-        <span className="text-[20px] leading-none text-[#00F0FF] font-mono font-bold">
-          sotoyfilm.my.id
-        </span>
-      </div>
-    </div>
-  );
 };
 
 interface CollectionSharePreviewProps {
@@ -1585,11 +2380,11 @@ const CollectionSharePreview: React.FC<CollectionSharePreviewProps> = ({
   if (variant === 'story') {
     const isFeed = format === 'feed';
     return (
-      <div className={`relative mx-auto w-[240px] ${isFeed ? 'h-[300px]' : 'h-[426.67px]'} overflow-hidden shadow-2xl rounded-2xl bg-[#FFD000] select-none`}>
+      <div className={`relative mx-auto w-[240px] ${isFeed ? 'h-[320px]' : 'h-[426.67px]'} overflow-hidden shadow-2xl rounded-2xl bg-[#FFD000] select-none`}>
         <div
           style={{
             width: '1080px',
-            height: isFeed ? '1350px' : '1920px',
+            height: isFeed ? '1440px' : '1920px',
             transform: `scale(${240 / 1080})`,
             transformOrigin: 'top left',
             pointerEvents: 'none',
@@ -1678,6 +2473,9 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
   );
   const [isRenderingArticle, setIsRenderingArticle] = useState(false);
   const articleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [filmStoryDataUrl, setFilmStoryDataUrl] = useState<string | null>(null);
+  const [isRenderingFilm, setIsRenderingFilm] = useState(false);
+  const filmCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isFileShareSupported, setIsFileShareSupported] = useState(false);
   const [collectionExportPayload, setCollectionExportPayload] =
     useState<CollectionStoryExportPayload | null>(null);
@@ -1796,8 +2594,8 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
         blob = await captureDomToBlob(node, {
           width: 1080,
           // Capture at the same height the offscreen node was laid out at, so
-          // the 4:5 feed export is never cropped to a 9:16 frame.
-          height: collectionExportPayload.format === 'feed' ? 1350 : 1920,
+          // the 3:4 feed export is never cropped to a 9:16 frame.
+          height: collectionExportPayload.format === 'feed' ? 1440 : 1920,
           pixelRatio: 1,
           backgroundColor: '#FFD000',
           cacheBust: true,
@@ -2054,25 +2852,6 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     });
   };
 
-  // Draws the same filled + stroked Lucide Star used by the card preview.
-  const drawFilmRatingStar = (
-    c: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    size: number
-  ) => {
-    const path = new Path2D(FILM_RATING_STAR_PATH);
-    c.save();
-    c.translate(x, y);
-    c.scale(size / 24, size / 24);
-    c.lineWidth = 2;
-    c.lineJoin = 'round';
-    c.lineCap = 'round';
-    c.fill(path);
-    c.stroke(path);
-    c.restore();
-  };
-
   // Resolve content type: 'buzz', 'article', 'collection', or 'film' / 'review'
   const isBuzz = data?.type === 'buzz';
   const isArticle = data?.type === 'article';
@@ -2183,6 +2962,51 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     };
   }, [isOpen, data, activeTab, igFormat]);
 
+  // On-screen preview generator for the Film Rating ticket canvas.
+  useEffect(() => {
+    if (!isOpen || !data || !isFilmRating) {
+      setFilmStoryDataUrl(null);
+      filmCanvasRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    setIsRenderingFilm(true);
+
+    const generateFilmPreview = async () => {
+      try {
+        const canvas = await renderFilmTicketCanvas(
+          {
+            data,
+            displayScore,
+            hasScore,
+            format: igFormat,
+            posterUrl,
+            reviewerAvatarUrl: data.reviewerAvatar || data.authorAvatar,
+            writerNames: resolveFilmWriterNames(data, films),
+          },
+          { loadImage: loadCanvasImage }
+        );
+        if (!cancelled) {
+          filmCanvasRef.current = canvas;
+          setFilmStoryDataUrl(canvas.toDataURL('image/png'));
+        }
+      } catch (err) {
+        console.error('[SocialShareModal] Failed to render film rating preview:', err);
+      } finally {
+        if (!cancelled) {
+          setIsRenderingFilm(false);
+        }
+      }
+    };
+
+    generateFilmPreview();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, data, isFilmRating, igFormat, displayScore, hasScore, posterUrl, films]);
+
   // Generate high-resolution Instagram Card PNG using Canvas / DOM Capture
   const handleDownloadInstagramVisual = async (format: 'story' | 'feed' = 'story') => {
     if (!data) return;
@@ -2285,7 +3109,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
 
       // 1. Buzz Story/Feed (Threads-style) - Uses renderBuzzStoryCanvas directly
       if (isBuzz) {
-        const expectedBuzzHeight = format === 'feed' ? 1350 : 1920;
+        const expectedBuzzHeight = format === 'feed' ? 1440 : 1920;
         let canvas = buzzCanvasRef.current;
         if (!canvas || canvas.height !== expectedBuzzHeight) {
           canvas = await renderBuzzStoryCanvas(
@@ -2366,9 +3190,9 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
         return;
       }
 
-      // 2. Article Story/Feed (9:16 or 4:5) - shared canvas renderer
+      // 2. Article Story/Feed (9:16 or 3:4) - shared canvas renderer
       if (isArticle) {
-        const expectedArticleHeight = format === 'feed' ? 1350 : 1920;
+        const expectedArticleHeight = format === 'feed' ? 1440 : 1920;
         let canvas = articleCanvasRef.current;
         if (!canvas || canvas.height !== expectedArticleHeight) {
           canvas = await renderArticleShareCanvas(data, format, {
@@ -2443,360 +3267,39 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
         return;
       }
 
-      // 3. Film Rating Story/Feed - direct canvas rendering from the shared layout
+      // 3. Film Rating Story/Feed - movie-ticket canvas renderer
       if (isFilmRating) {
-        if (typeof document !== 'undefined' && document.fonts?.ready) {
-          await document.fonts.ready;
-        }
-
-        const width = 1080;
-        const height = format === 'feed' ? 1350 : 1920;
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-
-        if (!ctx) {
-          showToast('Gagal menginisialisasi perender visual.');
-          setIsGeneratingImage(false);
-          return;
-        }
-
-        const metrics = getFilmShareLayoutMetrics(format);
-        const sidePad = 60;
-
-        // Base solid background (#0A0A0A)
-        ctx.fillStyle = '#0A0A0A';
-        ctx.fillRect(0, 0, width, height);
-
-        // 1. Full-bleed poster, anchored to the top of the key art.
-        const filmPosterUrl =
-          data.filmPoster || data.image || data.imageUrl || data.filmBackdrop;
-        let posterLoaded = false;
-        if (filmPosterUrl) {
-          try {
-            const posterImg = await loadCanvasImage(filmPosterUrl);
-            posterLoaded = true;
-
-            const imgAspect = posterImg.width / posterImg.height;
-            const canvasAspect = width / height;
-
-            let sx = 0;
-            let sy = 0;
-            let sWidth = posterImg.width;
-            let sHeight = posterImg.height;
-            if (imgAspect > canvasAspect) {
-              sWidth = posterImg.height * canvasAspect;
-              sx = (posterImg.width - sWidth) / 2;
-            } else {
-              sHeight = posterImg.width / canvasAspect;
-              sy = 0;
-            }
-
-            ctx.drawImage(posterImg, sx, sy, sWidth, sHeight, 0, 0, width, height);
-          } catch (posterErr) {
-            console.warn(
-              '[SocialShareModal] Poster load failed for canvas, using solid placeholder:',
-              posterErr
-            );
-          }
-        }
-
-        if (!posterLoaded) {
-          ctx.fillStyle = '#171717';
-          ctx.fillRect(0, 0, width, height);
-        }
-
-        // Top scrim keeps the wordmark and badge legible on the art.
-        const topScrimH = Math.round(320 * (height / 1920));
-        const topScrim = ctx.createLinearGradient(0, 0, 0, topScrimH);
-        topScrim.addColorStop(0, 'rgba(10, 10, 10, 0.85)');
-        topScrim.addColorStop(1, 'rgba(10, 10, 10, 0)');
-        ctx.fillStyle = topScrim;
-        ctx.fillRect(0, 0, width, topScrimH);
-
-        // Per-format scrim blends the poster into the copy below.
-        const scrim = ctx.createLinearGradient(0, 0, 0, height);
-        for (const stop of metrics.scrimStops) {
-          scrim.addColorStop(stop.at, stop.color);
-        }
-        ctx.fillStyle = scrim;
-        ctx.fillRect(0, 0, width, height);
-
-        // 2. Header: logo left, badge right.
-        const topPad = 110;
-        const logoTargetW = 380;
-        let logoTargetH = 95;
-
-        try {
-          const logoImg = await loadCanvasImage(
-            '/v2_sotoyfilm full logo transparent.PNG'
+        const expectedFilmHeight = format === 'feed' ? 1440 : 1920;
+        let canvas = filmCanvasRef.current;
+        if (!canvas || canvas.height !== expectedFilmHeight) {
+          canvas = await renderFilmTicketCanvas(
+            {
+              data,
+              displayScore,
+              hasScore,
+              format,
+              posterUrl,
+              reviewerAvatarUrl: data.reviewerAvatar || data.authorAvatar,
+              writerNames: resolveFilmWriterNames(data, films),
+            },
+            { loadImage: loadCanvasImage }
           );
-          logoTargetH = logoImg.height * (logoTargetW / logoImg.width);
-          ctx.drawImage(logoImg, sidePad, topPad, logoTargetW, logoTargetH);
-        } catch (logoErr) {
-          console.warn(
-            '[SocialShareModal] Could not load /v2_sotoyfilm full logo transparent.PNG for canvas:',
-            logoErr
-          );
-          ctx.fillStyle = '#FF2E7E';
-          ctx.font = "900 48px 'Geist', 'Plus Jakarta Sans', sans-serif";
-          ctx.textAlign = 'left';
-          ctx.fillText('SOTOY FILM', sidePad, topPad + 58);
-          logoTargetH = 80;
+          filmCanvasRef.current = canvas;
         }
 
-        const badgeText = 'SKOR & ULASAN';
-        const badgeFont = "900 28px 'Geist', 'Plus Jakarta Sans', sans-serif";
-        ctx.font = badgeFont;
-        const badgeTextW = ctx.measureText(badgeText).width;
-        const badgeH = 60;
-        const badgePadX = 28;
-        const badgeBorder = 2;
-        const badgeW = badgeTextW + badgePadX * 2 + badgeBorder * 2;
-        const badgeX = width - sidePad - badgeW;
-        const logoCenterY = topPad + logoTargetH / 2;
-        const badgeY = logoCenterY - badgeH / 2;
-
-        ctx.save();
-        ctx.fillStyle = '#0A0A0A';
-        ctx.strokeStyle = '#FF2E7E';
-        ctx.lineWidth = badgeBorder;
-        drawRoundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#FF2E7E';
-        ctx.font = badgeFont;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgeText, badgeX + badgeW / 2, badgeY + badgeH / 2);
-        ctx.restore();
-
-        // 3. Copy block, bottom-anchored inside the per-format bounds.
-        const measure: TextMeasure = (font, text) => {
-          ctx.font = font;
-          return ctx.measureText(text).width;
-        };
-        const layout = buildFilmShareLayout(
-          data,
-          displayScore,
-          hasScore,
-          measure,
-          format
-        );
-        const rating = layout.rating;
-
-        let avatarImg: HTMLImageElement | null = null;
-        if (layout.hasReviewer) {
-          const rawAvatar = data.reviewerAvatar || data.authorAvatar;
-          if (rawAvatar) {
-            try {
-              avatarImg = await loadCanvasImage(rawAvatar);
-            } catch {
-              // fall back to the text-only reviewer row
-            }
-          }
+        if (!canvas) {
+          throw new Error('Gagal merender kanvas rating film.');
         }
 
-        ctx.textBaseline = 'top';
-        ctx.textAlign = 'center';
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `900 ${layout.titleFontSize}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-        layout.titleLines.forEach((line, index) => {
-          ctx.fillText(line, width / 2, layout.titleTop + index * layout.titleLineHeight);
-        });
-
-        if (layout.hasDirector) {
-          ctx.fillStyle = '#E2E8F0';
-          ctx.font = `700 ${layout.directorFontSize}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-          ctx.fillText(layout.directorText, width / 2, layout.directorTop);
-        }
-
-        if (layout.metaText) {
-          ctx.fillStyle = '#FF2E7E';
-          ctx.font = `800 ${layout.metaFontSize}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-          ctx.fillText(layout.metaText, width / 2, layout.metaTop);
-        }
-
-        // Rating pill, identical construction to the DOM preview.
-        const scoreStr = displayScore.toFixed(1);
-        const scoreFont = `900 ${rating.scoreFont}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-        const denomFont = `700 ${rating.denomFont}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-        const emptyFont = `700 ${rating.emptyFont}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-
-        ctx.font = scoreFont;
-        const scoreW = hasScore ? ctx.measureText(scoreStr).width : 0;
-        ctx.font = denomFont;
-        const denomW = hasScore ? ctx.measureText('/10').width : 0;
-        ctx.font = emptyFont;
-        const emptyScoreW = hasScore ? 0 : ctx.measureText('Belum ada skor').width;
-
-        const ratingContentW = hasScore
-          ? rating.starSize + rating.gap + scoreW + rating.gap + denomW
-          : emptyScoreW;
-        const ratingBoxW = Math.ceil(
-          ratingContentW + rating.padX * 2 + rating.border * 2
-        );
-        const ratingBoxX = (width - ratingBoxW) / 2;
-        const ratingBoxY = layout.ratingTop;
-
-        ctx.fillStyle = '#0A0A0A';
-        ctx.strokeStyle = hasScore ? '#FFD000' : '#64748B';
-        ctx.lineWidth = rating.border;
-        drawRoundRectPath(
-          ctx,
-          ratingBoxX,
-          ratingBoxY,
-          ratingBoxW,
-          rating.boxHeight,
-          rating.radius
-        );
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.textBaseline = 'middle';
-        const ratingCenterY = ratingBoxY + rating.boxHeight / 2;
-        if (hasScore) {
-          let contentX = ratingBoxX + rating.border + rating.padX;
-          ctx.fillStyle = '#FFD000';
-          ctx.strokeStyle = '#FFD000';
-          drawFilmRatingStar(
-            ctx,
-            contentX,
-            ratingCenterY - rating.starSize / 2,
-            rating.starSize
-          );
-          contentX += rating.starSize + rating.gap;
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = scoreFont;
-          ctx.textAlign = 'left';
-          ctx.fillText(scoreStr, contentX, ratingCenterY);
-          contentX += scoreW + rating.gap;
-
-          ctx.fillStyle = '#94A3B8';
-          ctx.font = denomFont;
-          ctx.textAlign = 'left';
-          ctx.fillText('/10', contentX, ratingCenterY);
-        } else {
-          ctx.fillStyle = '#94A3B8';
-          ctx.font = emptyFont;
-          ctx.textAlign = 'center';
-          ctx.fillText('Belum ada skor', width / 2, ratingCenterY);
-        }
-        ctx.textBaseline = 'top';
-
-        if (layout.hasReviewer) {
-          const reviewerFont = `700 ${layout.reviewerFontSize}px 'Geist', 'Plus Jakarta Sans', sans-serif`;
-          ctx.font = reviewerFont;
-          const textW = ctx.measureText(layout.reviewerText).width;
-          const avatarSize = 44;
-          const avatarGap = 12;
-          const rowW = avatarImg ? avatarSize + avatarGap + textW : textW;
-          const startX = (width - rowW) / 2;
-          const rowCenterY = layout.reviewerTop + layout.reviewerLineHeight / 2;
-
-          if (avatarImg) {
-            const avatarCenterY = rowCenterY;
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(
-              startX + avatarSize / 2,
-              avatarCenterY,
-              avatarSize / 2,
-              0,
-              Math.PI * 2
-            );
-            ctx.closePath();
-            ctx.clip();
-            const iw = avatarImg.width || 1;
-            const ih = avatarImg.height || 1;
-            const coverScale = Math.max(avatarSize / iw, avatarSize / ih);
-            const sw = avatarSize / coverScale;
-            const sh = avatarSize / coverScale;
-            ctx.drawImage(
-              avatarImg,
-              (iw - sw) / 2,
-              (ih - sh) / 2,
-              sw,
-              sh,
-              startX,
-              rowCenterY - avatarSize / 2,
-              avatarSize,
-              avatarSize
-            );
-            ctx.restore();
-
-            ctx.save();
-            ctx.strokeStyle = '#FF2E7E';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(
-              startX + avatarSize / 2,
-              avatarCenterY,
-              avatarSize / 2,
-              0,
-              Math.PI * 2
-            );
-            ctx.stroke();
-            ctx.restore();
-
-            ctx.fillStyle = '#E2E8F0';
-            ctx.font = reviewerFont;
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(
-              layout.reviewerText,
-              startX + avatarSize + avatarGap,
-              rowCenterY
-            );
-            ctx.textBaseline = 'top';
-          } else {
-            ctx.fillStyle = '#E2E8F0';
-            ctx.font = reviewerFont;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(layout.reviewerText, width / 2, rowCenterY);
-            ctx.textBaseline = 'top';
-          }
-        }
-
-        // 4. Footer inside the per-format bounds.
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(sidePad, layout.footerDividerY);
-        ctx.lineTo(width - sidePad, layout.footerDividerY);
-        ctx.stroke();
-
-        ctx.fillStyle = '#FF2E7E';
-        ctx.font = "700 20px 'Geist', 'Plus Jakarta Sans', sans-serif";
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(
-          'Ulas & Nilai Film di Sotoy Film',
-          sidePad,
-          layout.footerTextY
-        );
-
-        ctx.fillStyle = '#00F0FF';
-        ctx.font = "700 20px 'Geist Mono', monospace";
-        ctx.textAlign = 'right';
-        ctx.fillText('sotoyfilm.my.id', width - sidePad, layout.footerTextY);
-
-        // Export Canvas to PNG Blob
         const blob = await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob((b) => resolve(b), 'image/png');
+          canvas.toBlob((b: Blob | null) => resolve(b), 'image/png');
         });
 
         if (!blob) {
-          throw new Error('Gagal mengonversi kanvas visual menjadi gambar.');
+          throw new Error('Gagal mengonversi kanvas rating film menjadi gambar.');
         }
 
         const fileName = `sotoyfilm-rating-${format}-${Date.now()}.png`;
-
-        // Native share (mobile only) / download fallback
         const file = new File([blob], fileName, { type: 'image/png' });
         const isMobileDevice =
           typeof navigator !== 'undefined' &&
@@ -2810,7 +3313,6 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
           navigator.canShare({ files: [file] });
 
         let sharedViaSheet = false;
-
         if (canShareFiles) {
           try {
             const shareTitle = `Sotoy Film - ${data.filmTitle || data.title || 'Visual Card'}`;
@@ -2819,7 +3321,11 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
               title: shareTitle,
             });
             sharedViaSheet = true;
-            showInstagramStorySuccess('Gambar Story (.PNG) siap disimpan ke galeri foto!');
+            showInstagramStorySuccess(
+              format === 'feed'
+                ? 'Gambar Feed (.PNG) siap disimpan ke galeri foto!'
+                : 'Gambar Story (.PNG) siap disimpan ke galeri foto!'
+            );
           } catch (shareErr: any) {
             if (
               shareErr?.name === 'AbortError' ||
@@ -3133,7 +3639,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
         {/* ========================================================================= */}
         {activeTab === 'ig_story' && (
           <div className="space-y-4 animate-in fade-in duration-150">
-            {/* Format Selector: IG Stories (9:16) vs IG Feed (4:5) */}
+            {/* Format Selector: IG Stories (9:16) vs IG Feed (3:4) */}
             <div className="flex items-center gap-2 bg-[#121422] p-1.5 rounded-xl border border-white/[0.08]">
               <button
                 type="button"
@@ -3155,7 +3661,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <span>IG Feed (4:5)</span>
+                <span>IG Feed (3:4)</span>
               </button>
             </div>
 
@@ -3168,28 +3674,22 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
                 format={igFormat}
               />
             ) : isFilmRating ? (
-              <div className={`relative mx-auto w-[270px] ${igFormat === 'feed' ? 'h-[337.5px]' : 'h-[480px]'} overflow-hidden shadow-2xl rounded-2xl bg-[#0A0A0A] select-none`}>
-                <div
-                  style={{
-                    width: '1080px',
-                    height: igFormat === 'feed' ? '1350px' : '1920px',
-                    transform: 'scale(0.25)',
-                    transformOrigin: 'top left',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  <FilmRatingStoryCard
-                    data={data}
-                    displayScore={displayScore}
-                    hasScore={hasScore}
-                    posterUrl={posterUrl}
-                    reviewerAvatarUrl={data.reviewerAvatar || data.authorAvatar}
-                    format={igFormat}
+              <div className={`relative mx-auto w-[270px] ${igFormat === 'feed' ? 'h-[360px]' : 'h-[480px]'} rounded-2xl overflow-hidden shadow-2xl bg-[#ff2e7e] flex items-center justify-center border border-white/10 select-none`}>
+                {isRenderingFilm || !filmStoryDataUrl ? (
+                  <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center">
+                    <Sparkles className="w-7 h-7 text-white animate-spin" />
+                    <span className="text-xs text-black/70 font-medium">Membuat Story Card...</span>
+                  </div>
+                ) : (
+                  <img
+                    src={filmStoryDataUrl}
+                    alt="Film Rating Preview"
+                    className="w-full h-full object-contain rounded-2xl"
                   />
-                </div>
+                )}
               </div>
             ) : isBuzz ? (
-              <div className={`relative mx-auto w-[270px] ${igFormat === 'feed' ? 'aspect-[4/5]' : 'aspect-[9/16]'} rounded-2xl overflow-hidden shadow-2xl bg-neutral-900 flex items-center justify-center border border-white/10 select-none`}>
+              <div className={`relative mx-auto w-[270px] ${igFormat === 'feed' ? 'aspect-[3/4]' : 'aspect-[9/16]'} rounded-2xl overflow-hidden shadow-2xl bg-neutral-900 flex items-center justify-center border border-white/10 select-none`}>
                 {isRenderingBuzzStory || !buzzStoryDataUrl ? (
                   <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center">
                     <Sparkles className="w-7 h-7 text-[#FF2E7E] animate-spin" />
@@ -3204,7 +3704,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
                 )}
               </div>
             ) : isArticle ? (
-              <div className={`relative mx-auto w-[270px] ${igFormat === 'feed' ? 'aspect-[4/5]' : 'aspect-[9/16]'} rounded-2xl overflow-hidden shadow-2xl bg-neutral-900 flex items-center justify-center border border-white/10 select-none`}>
+              <div className={`relative mx-auto w-[270px] ${igFormat === 'feed' ? 'aspect-[3/4]' : 'aspect-[9/16]'} rounded-2xl overflow-hidden shadow-2xl bg-neutral-900 flex items-center justify-center border border-white/10 select-none`}>
                 {isRenderingArticle || !articleStoryDataUrl ? (
                   <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center">
                     <Sparkles className="w-7 h-7 text-[#FF2E7E] animate-spin" />
@@ -3220,7 +3720,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
               </div>
             ) : (
               <div
-                className={`relative mx-auto w-[240px] ${igFormat === 'feed' ? 'aspect-[4/5]' : 'aspect-[9/16]'} rounded-2xl overflow-hidden bg-gradient-to-b from-[#15162b] via-[#10111e] to-[#090a10] border border-[#FF2E7E]/40 shadow-2xl p-4 flex flex-col justify-between text-left`}
+                className={`relative mx-auto w-[240px] ${igFormat === 'feed' ? 'aspect-[3/4]' : 'aspect-[9/16]'} rounded-2xl overflow-hidden bg-gradient-to-b from-[#15162b] via-[#10111e] to-[#090a10] border border-[#FF2E7E]/40 shadow-2xl p-4 flex flex-col justify-between text-left`}
               >
                 {/* Top watermark */}
                 <div className="relative z-10 flex items-center justify-between border-b border-white/10 pb-2">
@@ -3273,7 +3773,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
                       ? 'Bagikan ke Instagram'
                       : igFormat === 'story'
                       ? 'Unduh Gambar Story (PNG 9:16)'
-                      : 'Unduh Gambar Feed (PNG 4:5)'}
+                      : 'Unduh Gambar Feed (PNG 3:4)'}
                   </span>
                 </div>
                 {isFileShareSupported && !isGeneratingImage && (
@@ -3309,14 +3809,14 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
             left: '-20000px',
             top: 0,
             width: '1080px',
-            height: `${collectionExportPayload.format === 'feed' ? 1350 : 1920}px`,
+            height: `${collectionExportPayload.format === 'feed' ? 1440 : 1920}px`,
             zIndex: -1,
             pointerEvents: 'none',
           }}
         >
           <div
             ref={collectionExportNodeRef}
-            style={{ width: '1080px', height: `${collectionExportPayload.format === 'feed' ? 1350 : 1920}px` }}
+            style={{ width: '1080px', height: `${collectionExportPayload.format === 'feed' ? 1440 : 1920}px` }}
           >
             <CollectionStoryCard
               data={collectionExportPayload.data}

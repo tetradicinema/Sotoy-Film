@@ -508,6 +508,11 @@ export const FilmDetailPage: React.FC = () => {
       filmBackdrop: film.backdrop,
       filmGenres: film.genres,
       filmDirector: film.director,
+      filmWriter: film.writer,
+      filmCredits:
+        liveCredits.crew && liveCredits.crew.length > 0
+          ? liveCredits.crew
+          : film.crewDetails,
       rating: filmScore.overall ?? undefined,
       criticReviewCount: audienceCounts.critic,
       communityReviewCount: hasRoleBasedCounts
@@ -1403,6 +1408,11 @@ crew.name
                               filmBackdrop: film.backdrop,
                               filmGenres: film.genres,
                               filmDirector: film.director,
+                              filmWriter: film.writer,
+                              filmCredits:
+                                liveCredits.crew && liveCredits.crew.length > 0
+                                  ? liveCredits.crew
+                                  : film.crewDetails,
                               rating: rev.score,
                               reviewerName: authorName,
                               reviewerAvatar: authorAvatar,

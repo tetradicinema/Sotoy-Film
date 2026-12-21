@@ -64,7 +64,7 @@ export interface BuzzCardDeps {
 
 export const BUZZ_CARD_W = 1080;
 export const BUZZ_CARD_H = 1920;
-export const BUZZ_CARD_FEED_H = 1350;
+export const BUZZ_CARD_FEED_H = 1440;
 
 const FONT = `"Plus Jakarta Sans", "Geist", "Segoe UI", Arial, sans-serif`;
 const PINK = '#FF2E7E';
@@ -78,7 +78,7 @@ export const normalizeHandle = (h?: string): string => {
 // =============================================================================
 // FILM SHARE LAYOUT
 // The single source of truth for the FilmRatingStoryCard DOM preview and the
-// canvas renderer. All sizes are explicit per format so 1080x1350 and
+// canvas renderer. All sizes are explicit per format so 1080x1440 and
 // 1080x1920 share the same design without inheriting 1920-only offsets.
 // =============================================================================
 
@@ -173,7 +173,7 @@ export const FILM_SHARE_FORMATS: Record<ShareFormat, FilmFormatMetrics> = {
   },
   feed: {
     width: 1080,
-    height: 1350,
+    height: 1440,
     top: 690,
     bottom: 1180,
     footerDividerY: 1225,
@@ -515,7 +515,7 @@ export const buildFilmShareLayout = (
 // =============================================================================
 // BUZZ CARD LAYOUT
 // Pure geometry shared by the renderer and tests. Every vertical position is
-// derived from the canvas height so 1080x1350 never inherits 1920 offsets.
+// derived from the canvas height so 1080x1440 never inherits 1920 offsets.
 // =============================================================================
 
 export interface BuzzCardTagRect {
