@@ -119,7 +119,7 @@ export const ABOUT_PAGE_CONTENT: StaticPageContent = {
       id: 'komunitas',
       heading: 'Komunitas',
       paragraphs: [
-        'Kamu bisa memberi Skor Sotoy, menulis buzz, dan menyimpan watchlist. Perannya: Warga Sotoy, Si Paling Sotoy (kritikus terverifikasi), Penulis, dan Admin & Moderasi.',
+        'Kamu bisa memberi Skor Sotoy, menulis buzz, dan menyimpan watchlist. Perannya: Warga Sotoy, Kritikus Sotoy, Penulis, dan Admin & Moderasi.',
       ],
     },
     {

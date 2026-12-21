@@ -255,7 +255,7 @@ export const FilmDatabasePage: React.FC = () => {
             </h1>
 
             <p className="text-slate-400 text-sm sm:text-base leading-relaxed">
-              Katalog lengkap film bioskop, series drama prestisius, dan animation terkini. Bandingkan Skor Komunitas penonton dengan ulasan kurator Si Paling Sotoy, serta telusuri ulasan populer komunitas.
+              Katalog lengkap film bioskop, series drama prestisius, dan animation terkini. Bandingkan Skor Komunitas penonton dengan ulasan kurator Kritikus Sotoy, serta telusuri ulasan populer komunitas.
             </p>
           </div>
         </div>
@@ -495,7 +495,7 @@ export const FilmDatabasePage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
             <LeaderboardCard
               title="Leaderboard Kritikus"
-              subtitle="Si Paling Sotoy"
+              subtitle="Kritikus Sotoy"
               entries={criticLeaderboard}
               hideGuideButton={true}
               limit={5}
@@ -538,7 +538,7 @@ export const FilmDatabasePage: React.FC = () => {
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Si Paling Sotoy
+                  Kritikus Sotoy
                 </button>
                 <button
                   onClick={() => setReviewsFilterRole('warga')}

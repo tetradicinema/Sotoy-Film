@@ -96,7 +96,7 @@ const ROLE_COLORS: Record<string, string> = {
 
 const ROLE_LABELS: Record<string, string> = {
   warga_sotoy: 'Warga Sotoy',
-  si_paling_sotoy: 'Si Paling Sotoy',
+  si_paling_sotoy: 'Kritikus Sotoy',
   penulis_sotoy: 'Penulis Sotoy',
   admin: 'Admin Utama',
 };

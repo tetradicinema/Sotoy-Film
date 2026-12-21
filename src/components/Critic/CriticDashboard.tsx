@@ -169,7 +169,7 @@ export const CriticDashboard: React.FC = () => {
         <div className="space-y-2">
           <h2 className="text-2xl font-black text-white">Access Denied</h2>
           <p className="text-slate-400 max-w-md">
-            Maaf, halaman ini hanya tersedia untuk pengguna dengan peran <strong>Si Paling Sotoy</strong> atau Admin.
+            Maaf, halaman ini hanya tersedia untuk pengguna dengan peran <strong>Kritikus Sotoy</strong> atau Admin.
           </p>
         </div>
         <button
@@ -207,7 +207,7 @@ export const CriticDashboard: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2 mb-1">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-white/[0.06] border border-white/10 text-white shadow-sm">
                     <Sparkles className="w-3 h-3 text-[#FF2E7E]" />
-                    Si Paling Sotoy
+                    Kritikus Sotoy
                   </span>
                   <span className="text-[11px] font-mono text-slate-400 bg-white/[0.04] px-2.5 py-0.5 rounded-md border border-white/10">
                     UID: {currentUser.id}
@@ -220,7 +220,7 @@ export const CriticDashboard: React.FC = () => {
                 </h1>
                 
                 <p className="text-sm text-slate-300 mt-1 max-w-2xl font-medium">
-                  {currentUser.roleTitle || 'Si Paling Sotoy (Kritikus Film)'} — Studio kurasi & manajemen kritik film profesional.
+                  {currentUser.roleTitle || 'Kritikus Sotoy'} — Studio kurasi & manajemen kritik film profesional.
                 </p>
               </div>
             </div>
@@ -544,7 +544,7 @@ export const CriticDashboard: React.FC = () => {
                 </h3>
                 <p className="text-xs text-slate-400">
                   {criticRatings.length === 0
-                    ? 'Mulailah memberikan ulasan dan kritik tajam Anda untuk membangun portofolio sebagai Si Paling Sotoy.'
+                    ? 'Mulailah memberikan ulasan dan kritik tajam Anda untuk membangun portofolio sebagai Kritikus Sotoy.'
                     : 'Coba ubah kata kunci pencarian atau filter tipe film yang Anda pilih.'}
                 </p>
               </div>

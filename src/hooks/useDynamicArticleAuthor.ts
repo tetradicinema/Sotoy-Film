@@ -4,6 +4,7 @@ import { db } from '../lib/firebase';
 import { useApp } from '../context/AppContext';
 import { UserRole } from '../types';
 import { isPublicProfile } from '../utils/authFlow';
+import { renameLegacyRoleTitle } from '../utils/roleStyles';
 
 export interface DynamicAuthor {
   id: string;
@@ -292,6 +293,7 @@ export function useDynamicArticleAuthor(authorId?: string, initialData?: any): D
 
   return {
     ...author,
+    roleTitle: renameLegacyRoleTitle(author.roleTitle),
     articleCount: computedArticleCount,
   };
 }

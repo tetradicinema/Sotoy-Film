@@ -1484,7 +1484,7 @@ export const WriteArticlePage: React.FC = () => {
     }
   };
 
-  // If user is Warga Sotoy or Si Paling Sotoy, show Role-based access explanation
+  // If user is Warga Sotoy or Kritikus Sotoy, show Role-based access explanation
   if (!isAuthorized) {
     return (
       <div className="min-h-screen py-16 px-4 flex items-center justify-center">
@@ -1503,7 +1503,7 @@ export const WriteArticlePage: React.FC = () => {
             </p>
             <ul className="list-disc pl-4 space-y-1 text-slate-400">
               <li>
-                <strong>Warga Sotoy</strong> & <strong>Si Paling Sotoy (Critic)</strong> tidak dapat menulis artikel berita/editorial. Namun bisa memberikan <em>Skor Sotoy</em>, menulis ulasan di database film, dan posting di <em>Buzz Feed</em>.
+                <strong>Warga Sotoy</strong> & <strong>Kritikus Sotoy</strong> tidak dapat menulis artikel berita/editorial. Namun bisa memberikan <em>Skor Sotoy</em>, menulis ulasan di database film, dan posting di <em>Buzz Feed</em>.
               </li>
               <li>
                 Hanya <strong>Penulis Sotoy (Writer)</strong> & <strong>Admin</strong> yang berwenang menerbitkan artikel editorial.

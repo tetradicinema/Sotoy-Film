@@ -16,7 +16,7 @@ export const CriticCriteriaPage: React.FC = () => {
           Sotoy Film Criteria Code
         </h1>
         <p className="text-slate-400 text-lg max-w-2xl mx-auto leading-relaxed">
-          Ini adalah panduan komprehensif kami untuk menilai kualifikasi <strong>Si Paling Sotoy</strong> (Kritikus Terverifikasi). Kami berkomitmen untuk menyajikan opini yang beragam, profesional, dan dapat diandalkan oleh para cinephile.
+          Ini adalah panduan komprehensif kami untuk menilai kualifikasi <strong>Kritikus Sotoy</strong> (Kritikus Terverifikasi). Kami berkomitmen untuk menyajikan opini yang beragam, profesional, dan dapat diandalkan oleh para cinephile.
         </p>
       </div>
 
@@ -85,7 +85,7 @@ export const CriticCriteriaPage: React.FC = () => {
             </div>
             <div>
               <h2 className="text-2xl font-black text-white mb-2">3. Pedoman Etika & Pencabutan</h2>
-              <p className="text-slate-400">Status <strong>Si Paling Sotoy</strong> adalah hak istimewa yang dipertahankan melalui integritas.</p>
+              <p className="text-slate-400">Status <strong>Kritikus Sotoy</strong> adalah hak istimewa yang dipertahankan melalui integritas.</p>
             </div>
           </div>
           

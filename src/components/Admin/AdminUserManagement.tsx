@@ -424,7 +424,7 @@ export const AdminUserManagement: React.FC = () => {
                 >
                   <option value="" disabled className="bg-[#171717] text-slate-400">Pilih Role...</option>
                   <option value="warga_sotoy" className="bg-[#171717] text-slate-300">Warga Sotoy</option>
-                  <option value="si_paling_sotoy" className="bg-[#171717] text-white">Si Paling Sotoy (Kritikus)</option>
+                  <option value="si_paling_sotoy" className="bg-[#171717] text-white">Kritikus Sotoy</option>
                   <option value="penulis_sotoy" className="bg-[#171717] text-[#FF2E7E]">Penulis Sotoy</option>
                   <option value="admin" className="bg-[#171717] text-slate-200">Admin Sotoy</option>
                 </select>
@@ -640,7 +640,7 @@ export const AdminUserManagement: React.FC = () => {
                               Warga Sotoy
                             </option>
                             <option value="si_paling_sotoy" className="bg-[#171717] text-white font-semibold">
-                              Si Paling Sotoy (Kritikus)
+                              Kritikus Sotoy
                             </option>
                             <option value="penulis_sotoy" className="bg-[#171717] text-[#FF2E7E] font-semibold">
                               Penulis Sotoy

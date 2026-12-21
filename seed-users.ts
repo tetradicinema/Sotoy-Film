@@ -22,7 +22,7 @@ const users = [
     name: "Rian Sinematografer",
     handle: "@riansinotoy",
     role: "si_paling_sotoy",
-    roleTitle: "Si Paling Sotoy (Kritikus & Kurator)",
+    roleTitle: "Kritikus Sotoy",
     bio: "Menilai film dari sudut blocking kamera, color grade, dan pacing. 10+ tahun nonton festival.",
     email: "critic@sotoyfilm.id",
     avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=200&q=80",

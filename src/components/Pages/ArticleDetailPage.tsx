@@ -699,7 +699,7 @@ export const ArticleDetailPage: React.FC = () => {
                   </div>
 
                   <div>
-                    <div className="text-[10px] text-slate-400 font-medium">Skor Si Paling Sotoy</div>
+                    <div className="text-[10px] text-slate-400 font-medium">Skor Kritikus Sotoy</div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="text-lg font-medium text-[#FF2E7E]">
                         {discussedFilmScore && discussedFilmScore.critic !== null

@@ -3640,7 +3640,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
           '<p>Di Indonesia, &quot;sotoy&quot; artinya sok tahu. Kami memakainya dengan sengaja: setiap penonton punya pendapat soal film yang ia tonton, dan pendapat itu layak didengar. Bedanya, di sini pendapat harus disertai alasan.</p>'
         ) &&
         aboutRoot.includes(
-          '<p>Kamu bisa memberi Skor Sotoy, menulis buzz, dan menyimpan watchlist. Perannya: Warga Sotoy, Si Paling Sotoy (kritikus terverifikasi), Penulis, dan Admin &amp; Moderasi.</p>'
+          '<p>Kamu bisa memberi Skor Sotoy, menulis buzz, dan menyimpan watchlist. Perannya: Warga Sotoy, Kritikus Sotoy, Penulis, dan Admin &amp; Moderasi.</p>'
         )
     );
     check(

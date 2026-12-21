@@ -514,6 +514,10 @@ export const FilmDetailPage: React.FC = () => {
           ? liveCredits.crew
           : film.crewDetails,
       rating: filmScore.overall ?? undefined,
+      criticScore: filmScore.critic,
+      communityScore: filmScore.community,
+      criticShownCount: criticsReviews.length,
+      communityShownCount: communityReviews.length,
       criticReviewCount: audienceCounts.critic,
       communityReviewCount: hasRoleBasedCounts
         ? audienceCounts.community
@@ -733,7 +737,7 @@ export const FilmDetailPage: React.FC = () => {
               {hasScore && (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 sm:gap-6 bg-slate-900/95 p-5 sm:p-6 rounded-2xl border border-slate-800 max-w-2xl shadow-xl">
                 <div className="flex items-center justify-between sm:justify-start gap-5 sm:gap-8 w-full">
-                  {/* 1. Si Paling Sotoy */}
+                  {/* 1. Kritikus Sotoy */}
                   <div className="flex items-center gap-3">
                     {filmScore.critic !== null ? (
                       <div className="font-display font-black text-3xl sm:text-4xl text-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.3)] flex items-center gap-1.5">
@@ -745,7 +749,7 @@ export const FilmDetailPage: React.FC = () => {
                     )}
                     <div className="text-left">
                       <div className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
-                        Si Paling Sotoy
+                        Kritikus Sotoy
                       </div>
                       {filmScore.critic !== null && (
                         <div className="text-[11px] text-amber-400 font-medium">
@@ -1235,7 +1239,7 @@ crew.name
                     <span>Reviews & Score Feed ({filmReviews.length})</span>
                   </h2>
                   <p className="text-slate-400 text-xs mt-1">
-                    Opini dan penilaian jujur dari Dewan Kritikus Si Paling Sotoy & Komunitas Penonton
+                    Opini dan penilaian jujur dari Dewan Kritikus Sotoy & Komunitas Penonton
                   </p>
                 </div>
 
@@ -1287,7 +1291,7 @@ crew.name
                   }`}
                 >
                   <Star className={`w-3.5 h-3.5 ${reviewFilter === 'critics' ? 'fill-current text-white' : 'text-amber-400'}`} />
-                  <span>Si Paling Sotoy</span>
+                  <span>Kritikus Sotoy</span>
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
                     reviewFilter === 'critics' ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
                   }`}>
@@ -1524,7 +1528,7 @@ crew.name
                     <div className="text-xs font-bold text-slate-400">Belum dirating kritikus</div>
                   )}
                   <div className="text-[10px] font-bold text-amber-400 mt-1 uppercase">
-                    Si Paling Sotoy
+                    Kritikus Sotoy
                   </div>
                 </div>
 

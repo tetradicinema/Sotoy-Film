@@ -44,7 +44,7 @@ export const LeaderboardGuidePage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[#FF2E7E]" />
                 <h3 className="font-display font-black text-white text-base">
-                  Leaderboard Kritikus (Si Paling Sotoy)
+                  Leaderboard Kritikus Sotoy
                 </h3>
               </div>
               <p className="text-slate-300 text-xs leading-relaxed">
@@ -241,7 +241,7 @@ export const LeaderboardGuidePage: React.FC = () => {
                 3. Ingin Masuk ke Leaderboard Kritikus?
               </h2>
               <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
-                Jika kamu adalah jurnalis film, pembuat konten kritik video/podcast, atau penulis esai sinema independen, kamu dapat mengajukan verifikasi lencana resmi <strong>Si Paling Sotoy</strong>.
+                Jika kamu adalah jurnalis film, pembuat konten kritik video/podcast, atau penulis esai sinema independen, kamu dapat mengajukan verifikasi lencana resmi <strong>Kritikus Sotoy</strong>.
               </p>
             </div>
           </div>

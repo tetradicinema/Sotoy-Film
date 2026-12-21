@@ -81,7 +81,7 @@ export const AdminCriticSubmissionsPage: React.FC = () => {
 
   const handleApprove = async (id: string, userName: string) => {
     await updateCriticSubmissionStatus(id, 'approved');
-    showToast(`${userName} telah disetujui menjadi Kritikus (Si Paling Sotoy).`);
+    showToast(`${userName} telah disetujui menjadi Kritikus Sotoy.`);
   };
 
   const handleReject = async (id: string, userName: string) => {
@@ -115,7 +115,7 @@ export const AdminCriticSubmissionsPage: React.FC = () => {
               Critic Submissions
             </h1>
           </div>
-          <p className="text-slate-400 text-sm">Review dan kelola pengajuan user untuk menjadi Kritikus (Si Paling Sotoy).</p>
+          <p className="text-slate-400 text-sm">Review dan kelola pengajuan user untuk menjadi Kritikus Sotoy.</p>
         </div>
 
         <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 p-1.5 rounded-xl self-start md:self-auto shrink-0 overflow-x-auto">

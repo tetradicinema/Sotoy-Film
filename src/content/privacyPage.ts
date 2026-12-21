@@ -82,7 +82,7 @@ export const PRIVACY_POLICY_CONTENT: PrivacyPageContent = {
           strong('Data Profil Pengguna:'),
           ' Nama tampilan, handle unik (misalnya ',
           em('@wargasotoy'),
-          '), tautan avatar, bio profil, dan peran akun (Warga, Si Paling Sotoy, Penulis, atau Admin).',
+          '), tautan avatar, bio profil, dan peran akun (Warga, Kritikus Sotoy, Penulis, atau Admin).',
         ],
         [
           strong('Aktivitas Sinematik & Konten Buatan Pengguna:'),

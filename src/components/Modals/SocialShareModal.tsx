@@ -111,6 +111,11 @@ export interface ShareData {
   reviewerRole?: string;
   headline?: string;
   reviewText?: string;
+  // Film-level card: critic and citizen scores shown side by side.
+  criticScore?: number | null;
+  communityScore?: number | null;
+  criticShownCount?: number;
+  communityShownCount?: number;
   criticReviewCount?: number;
   communityReviewCount?: number;
   // Specific for buzz attached photo and tagged film
@@ -136,7 +141,7 @@ export const formatRoleLabel = (role?: string): string => {
   const r = role.toLowerCase().trim();
   if (r === 'admin') return 'ADMIN';
   if (r === 'writer' || r === 'penulis') return 'PENULIS';
-  if (r === 'critic' || r === 'kurator' || r === 'si paling sotoy' || r === 'si paling sotoy (critic)') return 'SI PALING SOTOY';
+  if (r === 'critic' || r === 'kurator' || r === 'si paling sotoy' || r === 'si paling sotoy (critic)' || r === 'kritikus sotoy') return 'KRITIKUS SOTOY';
   return '';
 };
 
@@ -1117,6 +1122,10 @@ const renderPortraitFilmTicketCanvas = async (params: {
       hasReviewer,
       reviewerName: reviewerName || 'Pengulas Sotoy',
       reviewerRole,
+      criticScore: data.criticScore,
+      communityScore: data.communityScore,
+      criticShownCount: data.criticShownCount,
+      communityShownCount: data.communityShownCount,
     },
     format,
     measure
@@ -1290,6 +1299,17 @@ const renderPortraitFilmTicketCanvas = async (params: {
 
   // 6. Bottom row: score box (yellow, no rotation, no shadow).
   const sb = layout.scoreBox;
+  if (layout.dualScores) {
+    layout.dualScores.forEach((d) => {
+      drawCenteredShareText(tctx, d.label, d.centerX, d.labelCenterY, archivoFont(900, d.labelFontSize), '#0a0a0a');
+      drawRoundRectPath(tctx, d.x, d.y, d.w, d.h, sb.radius);
+      tctx.fillStyle = d.bg;
+      tctx.fill();
+      strokeRoundRectInside(tctx, d.x, d.y, d.w, d.h, sb.radius, sb.border, '#0a0a0a');
+      drawCenteredShareText(tctx, d.valueText, d.centerX, d.y + d.h / 2, archivoFont(900, d.valueFontSize), '#0a0a0a');
+      drawCenteredShareText(tctx, d.countText, d.centerX, d.countCenterY, archivoFont(800, d.countFontSize), '#c2185b');
+    });
+  } else {
   tctx.save();
   drawRoundRectPath(tctx, sb.x, sb.y, sb.w, sb.h, sb.radius);
   tctx.fillStyle = sb.bg;
@@ -1325,6 +1345,7 @@ const renderPortraitFilmTicketCanvas = async (params: {
       archivoFont(800, sb.emptyFontSize),
       '#0a0a0a'
     );
+  }
   }
 
   // 7. Reviewer right side (vertically centered with the score box).
@@ -3509,6 +3530,19 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
               <div className="min-w-0 flex-1">
                 {isFilmRating && (
                   <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                    {!isReviewShare && data.criticScore !== undefined ? (
+                      [
+                        { label: 'Kritikus', value: data.criticScore },
+                        { label: 'Warga', value: data.communityScore },
+                      ].map(({ label, value }) => (
+                        <span
+                          key={label}
+                          className="bg-[#0A0A0A] text-white border-2 border-[#FFD000] text-[11px] font-black px-2.5 py-1 rounded-lg"
+                        >
+                          {label} {value != null ? value.toFixed(1) : '–'}
+                        </span>
+                      ))
+                    ) : (
                     <span
                       className={`bg-[#0A0A0A] text-white border-2 text-[11px] font-black px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 ${
                         hasScore ? 'border-[#FFD000]' : 'border-slate-600'
@@ -3524,6 +3558,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
                         <span className="text-slate-400">Belum ada skor</span>
                       )}
                     </span>
+                    )}
                   </div>
                 )}
                 <h4 className="text-xs font-bold text-white line-clamp-2 leading-snug">

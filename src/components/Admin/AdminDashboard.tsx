@@ -237,7 +237,7 @@ export const AdminDashboard: React.FC = () => {
               className="flex items-center gap-1.5 text-xs font-bold text-amber-300 hover:underline bg-amber-500/15 px-3 py-1 rounded-full border border-amber-500/30"
             >
               <Award className="w-3.5 h-3.5 text-amber-400" />
-              <span>{pendingCriticsCount} Pengajuan Si Paling Sotoy Menunggu Review →</span>
+              <span>{pendingCriticsCount} Pengajuan Kritikus Sotoy Menunggu Review →</span>
             </Link>
           )}
 

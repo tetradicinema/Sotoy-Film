@@ -1,3 +1,4 @@
+import { buildPortraitFilmTicketLayout } from '../src/utils/shareCardText';
 import {
   countReviewAudiences,
   fitFontSize,
@@ -742,5 +743,27 @@ const runTests = () => {
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 };
+
+// Dual critic/citizen score boxes on the film-level portrait card.
+for (const format of ['story', 'feed'] as const) {
+  const card = buildPortraitFilmTicketLayout(
+    {
+      title: 'Film', hasScore: true, displayScore: 8, hasReviewer: false,
+      criticScore: 8.4, communityScore: null, criticShownCount: 4, communityShownCount: 1,
+    },
+    format,
+    (_font, text) => text.length * 10
+  );
+  const [a, b] = card.dualScores!;
+  const left = a.x - card.ticket.x;
+  const right = card.ticket.x + card.ticket.w - (b.x + b.w);
+  const top = a.labelCenterY - 10 * card.scale - card.perforation.centerY;
+  const bottom = card.ticket.y + card.ticket.h - (a.countCenterY + 13 * card.scale);
+  console.log(format, 'sides', left.toFixed(1), right.toFixed(1), 'top/bottom', top.toFixed(1), bottom.toFixed(1), 'countFont', a.countFontSize.toFixed(1));
+  if (Math.abs(left - right) > 1) throw new Error(`${format}: dual score margins differ`);
+  if (a.countText !== '4 reviews' || b.countText !== '1 review' || b.valueText !== '–') {
+    throw new Error(`${format}: dual score text is wrong`);
+  }
+}
 
 runTests();

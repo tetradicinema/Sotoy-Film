@@ -39,9 +39,9 @@ export const ROLES_CONFIG: Record<UserRole, RoleConfigItem> = {
   },
   si_paling_sotoy: {
     id: 'si_paling_sotoy',
-    name: 'Si Paling Sotoy',
+    name: 'Kritikus Sotoy',
     shortLabel: 'Kritikus',
-    fullTitle: 'Si Paling Sotoy (Kritikus Film)',
+    fullTitle: 'Kritikus Sotoy',
     description: 'Kritikus film terverifikasi & kurator tahunan',
     color: '#FFFFFF',
     text: 'text-white',
@@ -126,3 +126,10 @@ export const getRoleBadgeStyle = (role?: UserRole | string | null): RoleBadgeSty
 };
 
 export const getRoleStyle = getRoleBadgeStyle;
+
+/** Titles stored before the rename still carry the old label. */
+export const renameLegacyRoleTitle = <T extends string | undefined>(title: T): T =>
+  title?.replace(
+    /(?:Kritikus )?\(?Si Paling Sotoy\)?(?: \((?:Kritikus[^)]*|Critic)\))?/gi,
+    'Kritikus Sotoy'
+  ) as T;

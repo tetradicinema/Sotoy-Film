@@ -53,7 +53,7 @@ export const CriticSubmissionPage: React.FC = () => {
         </div>
         <h1 className="text-3xl font-black text-white mb-4">Pengajuan Diterima!</h1>
         <p className="text-slate-400 mb-8 max-w-lg mx-auto">
-          Terima kasih telah mendaftar menjadi Si Paling Sotoy (Kritikus Terverifikasi). Seleksi diadakan setahun sekali dan dikurasi langsung oleh tim internal kami. Kami akan menghubungi Anda melalui email jika Anda terpilih.
+          Terima kasih telah mendaftar menjadi Kritikus Sotoy. Seleksi diadakan setahun sekali dan dikurasi langsung oleh tim internal kami. Kami akan menghubungi Anda melalui email jika Anda terpilih.
         </p>
         <button
           onClick={() => navigateTo('home')}
@@ -76,7 +76,7 @@ export const CriticSubmissionPage: React.FC = () => {
           Critic Submission
         </h1>
         <p className="text-slate-400 text-sm sm:text-base">
-          Apakah kamu memiliki pandangan kritis yang tajam tentang sinema? Daftar menjadi <strong className="text-white">Si Paling Sotoy</strong> (Kritikus Terverifikasi) dan jadikan suaramu bagian dari agregasi skor kurator film tahunan kami.
+          Apakah kamu memiliki pandangan kritis yang tajam tentang sinema? Daftar menjadi <strong className="text-white">Kritikus Sotoy</strong> (Kritikus Terverifikasi) dan jadikan suaramu bagian dari agregasi skor kurator film tahunan kami.
         </p>
       </div>
 
@@ -86,7 +86,7 @@ export const CriticSubmissionPage: React.FC = () => {
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
             <h2 className="text-lg font-bold text-white flex items-center gap-2 mb-4">
               <ShieldCheck className="w-5 h-5 text-[#FF2E7E]" />
-              Tentang Si Paling Sotoy
+              Tentang Kritikus Sotoy
             </h2>
             <p className="text-sm text-slate-400 mb-4 leading-relaxed">
               Kami mencari suara-suara unik dan berdedikasi dalam kritik film. Sebagai kritikus terverifikasi, ulasan Anda akan berkontribusi langsung pada agregat <strong>Skor Sotoy Kritikus</strong> di database kami.
@@ -182,7 +182,7 @@ export const CriticSubmissionPage: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="motivation" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Mengapa kamu layak menjadi Si Paling Sotoy?</label>
+                <label htmlFor="motivation" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Mengapa kamu layak menjadi Kritikus Sotoy?</label>
                 <textarea
                   id="motivation"
                   name="motivation"

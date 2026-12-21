@@ -597,6 +597,11 @@ export interface FilmTicketLayoutInput {
   hasReviewer: boolean;
   reviewerName?: string;
   reviewerRole?: string;
+  // Film-level card: critic and citizen scores shown side by side.
+  criticScore?: number | null;
+  communityScore?: number | null;
+  criticShownCount?: number;
+  communityShownCount?: number;
 }
 
 export interface FilmTicketChipLayout {
@@ -1336,7 +1341,25 @@ export interface PortraitFilmTicketCreditColumnLayout {
   nameLines: string[];
 }
 
+export interface PortraitDualScoreLayout {
+  label: string;
+  labelFontSize: number;
+  labelCenterY: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  centerX: number;
+  bg: string;
+  valueText: string;
+  valueFontSize: number;
+  countText: string;
+  countFontSize: number;
+  countCenterY: number;
+}
+
 export interface PortraitFilmTicketLayout {
+  dualScores?: PortraitDualScoreLayout[];
   format: ShareCardFormat;
   canvas: { width: number; height: number; background: string };
   scale: number;
@@ -1867,7 +1890,44 @@ export const buildPortraitFilmTicketLayout = (
   const reviewerRoleTop =
     reviewerTextTop + reviewerNameBlockH + reviewerRoleGap;
 
+  // Film-level card: label + box + count, two columns, centered as one block.
+  let dualScores: PortraitDualScoreLayout[] | undefined;
+  if (!hasReviewer && input.criticScore !== undefined) {
+    const boxW = u(200);
+    const boxH = u(80);
+    const boxGap = u(32);
+    const labelH = u(20);
+    const countH = u(26);
+    const rowGap = u(5);
+    const top = bottomRowCenterY - (labelH + boxH + countH + rowGap * 2) / 2;
+    const startX = ticketCenterX - (boxW * 2 + boxGap) / 2;
+    dualScores = [
+      { label: 'KRITIKUS SOTOY', score: input.criticScore, count: input.criticShownCount, bg: '#ffd60a' },
+      { label: 'WARGA SOTOY', score: input.communityScore, count: input.communityShownCount, bg: '#00e5ff' },
+    ].map(({ label, score, count = 0, bg }, index) => {
+      const x = startX + index * (boxW + boxGap);
+      const y = top + labelH + rowGap;
+      return {
+        label,
+        labelFontSize: u(17),
+        labelCenterY: top + labelH / 2,
+        x,
+        y,
+        w: boxW,
+        h: boxH,
+        centerX: x + boxW / 2,
+        bg,
+        valueText: score != null ? `${score.toFixed(1)} /10` : '–',
+        valueFontSize: u(44),
+        countText: `${count} ${count > 1 ? 'reviews' : 'review'}`,
+        countFontSize: u(21),
+        countCenterY: y + boxH + rowGap + countH / 2,
+      };
+    });
+  }
+
   return {
+    dualScores,
     format,
     canvas: { width: canvasW, height: canvasH, background: '#ff2e7e' },
     scale,

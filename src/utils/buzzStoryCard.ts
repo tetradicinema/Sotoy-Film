@@ -42,7 +42,7 @@ export interface BuzzCardInput {
   authorName: string;
   authorHandle?: string; // with or without leading "@"
   authorAvatar?: string;
-  roleLabel?: string; // e.g. "PENULIS", "ADMIN", "SI PALING SOTOY"
+  roleLabel?: string; // e.g. "PENULIS", "ADMIN", "KRITIKUS SOTOY"
   text: string;
   image?: string; // attached photo (URL or data URL)
   film?: BuzzCardFilm | null;

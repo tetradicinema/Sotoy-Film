@@ -20,7 +20,7 @@ Selamat datang di **Sotoy Film**! Platform ini adalah rumah hangat bagi seluruh 
 ### 2. ⭐ Sistem Penilaian Ganda (Skor Sotoy)
 Kami percaya opini penonton umum sama berharganya dengan ulasan kritikus. Oleh karena itu, kami menghadirkan dua metrik penilaian:
 * **Skor Warga:** Rating murni dan demokratis yang dihitung secara rata-rata dari seluruh anggota komunitas terdaftar (*skala 1.0 - 10.0*).
-* **Skor Kritikus Terverifikasi:** Ulasan mendalam yang ditulis oleh para kritikus terpercaya (**Si Paling Sotoy**).
+* **Skor Kritikus Terverifikasi:** Ulasan mendalam yang ditulis oleh para kritikus terpercaya (**Kritikus Sotoy**).
 * **Interaksi Ulasan:** Berikan suara setuju (*upvote*) pada ulasan yang menurut Anda bermanfaat atau menarik.
 
 ### 3. 💬 Forum Komunitas "Buzz"
@@ -44,7 +44,7 @@ Setiap anggota di Sotoy Film memiliki kontribusi unik berdasarkan peran (*role*)
 | Lencana & Peran | Siapa Mereka? | Hak Akses Utama |
 | :--- | :--- | :--- |
 | **🧑 Warga Sotoy** | Anggota umum komunitas film. | Menulis ulasan film, membuat postingan Buzz, berkomentar di forum, dan memberikan voting. |
-| **🏆 Si Paling Sotoy** | Kritikus film terverifikasi & kurator. | Seluruh akses Warga, ditambah ulasan mereka secara otomatis masuk ke perhitungan khusus *Skor Kritikus*. |
+| **🏆 Kritikus Sotoy** | Kritikus film terverifikasi & kurator. | Seluruh akses Warga, ditambah ulasan mereka secara otomatis masuk ke perhitungan khusus *Skor Kritikus*. |
 | **✍️ Penulis Sotoy** | Redaktur & jurnalis internal media. | Akses ke halaman CMS (sistem menulis) untuk merancang, menjadwalkan, dan mempublikasikan artikel editorial. |
 | **👑 Admin Utama** | Pengelola platform & moderator tertinggi. | Akses penuh ke Panel Kontrol Admin, manajemen tata letak beranda, persetujuan kritikus, moderasi laporan, dan grafik statistik. |
 
@@ -109,4 +109,4 @@ Untuk menjaga ekosistem komunitas agar tetap aman, ramah, dan bebas dari spam, A
 * **Gunakan Filter Buzz:** Cari diskusi seru di forum Buzz menggunakan filter "Terbaru", "Terpopuler", atau cari berdasarkan tag film tertentu.
 * **Patuhi Pedoman Komunitas:** Saling menghargai perbedaan opini sinematik. Gunakan fitur laporan jika Anda menemukan pelanggaran di dalam aplikasi.
 
-Selamat bersenang-senang dan mari menjadi **Si Paling Sotoy** di komunitas film terbaik Indonesia! 🎬🍿
+Selamat bersenang-senang dan mari menjadi **Kritikus Sotoy** di komunitas film terbaik Indonesia! 🎬🍿

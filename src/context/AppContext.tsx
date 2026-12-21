@@ -1,3 +1,4 @@
+import { renameLegacyRoleTitle } from '../utils/roleStyles';
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { slugify } from '../utils/slugify';
@@ -116,7 +117,7 @@ export const INITIAL_AUDIT_LOGS: AuditLog[] = [
     targetId: 'u-3',
     targetName: 'Cinephile Nusantara',
     targetType: 'critic_submission',
-    details: 'Menyetujui permohonan verifikasi Si Paling Sotoy (Kritikus Film) setelah evaluasi portofolio.',
+    details: 'Menyetujui permohonan verifikasi Kritikus Sotoy setelah evaluasi portofolio.',
     metadata: { publicationName: 'Jurnal Sinema ID', verified: true },
     timestamp: new Date(Date.now() - 14 * 3600000).toISOString(),
   }
@@ -669,6 +670,7 @@ const normalizeUserRecords = (inputUsers: User[]): User[] => {
 
     const updatedUser: User = {
       ...u,
+      roleTitle: renameLegacyRoleTitle(u.roleTitle),
       handle: handle || '',
       // Keep the profile links field; sanitize defensively against hand-crafted writes.
       ...(u.links !== undefined ? { links: sanitizeStoredLinks(u.links) } : {}),
@@ -2601,7 +2603,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               data.roleTitle = 'Penulis Sotoy (Jurnalis Film & Pop-Culture)';
             } else if (isCriticRole) {
               data.role = 'si_paling_sotoy';
-              data.roleTitle = 'Si Paling Sotoy (Kritikus Film)';
+              data.roleTitle = 'Kritikus Sotoy';
             }
 
             const normalizedUserHandle = normalizeHandle(data.handle);
@@ -2621,6 +2623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             // Followers and Following are populated in real-time exclusively via the Firestore 'follows' listener
 
+            data.roleTitle = renameLegacyRoleTitle(data.roleTitle);
             setCurrentUser(data);
             setIsEmailVerified(computeIsEmailVerified(data, fbUser));
 
@@ -4296,7 +4299,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? 'Head Admin & Lead Editor' 
           : (isWriterUID 
             ? 'Penulis Sotoy (Jurnalis Film & Pop-Culture)' 
-            : (isCriticUID ? 'Si Paling Sotoy (Kritikus Film)' : 'Warga Sotoy (Penonton Santai)'));
+            : (isCriticUID ? 'Kritikus Sotoy' : 'Warga Sotoy (Penonton Santai)'));
         const bio = isAdminUID 
           ? 'Menjaga ketertiban obrolan sotoy seantero jagat perfilman.' 
           : (isWriterUID 
@@ -6254,7 +6257,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const promotedUser: User = {
             ...userData,
             role: 'si_paling_sotoy',
-            roleTitle: 'Si Paling Sotoy (Kritikus & Kurator)',
+            roleTitle: 'Kritikus Sotoy',
           };
           await setDoc(userDocRef, promotedUser);
           
@@ -6272,8 +6275,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         targetRole: status === 'approved' ? 'si_paling_sotoy' : undefined,
         targetType: 'critic_submission',
         details: status === 'approved'
-          ? `Menyetujui verifikasi Si Paling Sotoy (Kritikus Film) untuk "${sub.userName}" (${sub.publicationName || 'Independen'}).`
-          : `Menolak permohonan verifikasi Si Paling Sotoy untuk "${sub.userName}".`,
+          ? `Menyetujui verifikasi Kritikus Sotoy untuk "${sub.userName}" (${sub.publicationName || 'Independen'}).`
+          : `Menolak permohonan verifikasi Kritikus Sotoy untuk "${sub.userName}".`,
         metadata: { submissionId: id, publicationName: sub.publicationName, portfolioUrl: sub.portfolioUrl, status }
       });
     } catch (error) {
@@ -6390,7 +6393,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const previousUser = allUsers.find(u => u.id === userId);
       const roleTitles: Record<UserRole, string> = {
         warga_sotoy: 'Warga Sotoy (Penonton Santai)',
-        si_paling_sotoy: 'Si Paling Sotoy (Kritikus Film)',
+        si_paling_sotoy: 'Kritikus Sotoy',
         penulis_sotoy: 'Penulis Sotoy (Jurnalis Film & Pop-Culture)',
         admin: 'Admin Sotoy (Pengelola Platform)',
       };
@@ -6883,7 +6886,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const roleTitles: Record<UserRole, string> = {
         warga_sotoy: 'Warga Sotoy (Penonton Santai)',
-        si_paling_sotoy: 'Si Paling Sotoy (Kritikus Film)',
+        si_paling_sotoy: 'Kritikus Sotoy',
         penulis_sotoy: 'Penulis Sotoy (Jurnalis Film & Pop-Culture)',
         admin: 'Admin Sotoy (Pengelola Platform)',
       };

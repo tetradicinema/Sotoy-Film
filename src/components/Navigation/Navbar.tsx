@@ -538,7 +538,7 @@ export const Navbar: React.FC = () => {
                           }}
                           className="w-full text-left p-2 rounded-lg text-xs flex items-center justify-between border border-dashed border-white/20 hover:bg-white/[0.05] text-slate-300 font-semibold transition-colors"
                         >
-                          <span>Daftar Si Paling Sotoy</span>
+                          <span>Daftar Kritikus Sotoy</span>
                           <span>→</span>
                         </button>
                       )}
