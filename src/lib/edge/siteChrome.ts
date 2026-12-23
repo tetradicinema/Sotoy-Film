@@ -48,6 +48,8 @@ export const SITE_FOOTER_LINKS: readonly SiteChromeLink[] = [
   { href: '/syarat-ketentuan', label: 'Syarat & Ketentuan' },
   { href: '/rekomendasi-film', label: 'Rekomendasi Film' },
   { href: '/komunitas', label: 'Komunitas' },
+  { href: '/kriteria-kritikus', label: 'Kriteria Kritikus' },
+  { href: '/gabung-kritikus', label: 'Gabung Jadi Kritikus' },
 ];
 
 function renderLinkList(links: readonly SiteChromeLink[]): string {

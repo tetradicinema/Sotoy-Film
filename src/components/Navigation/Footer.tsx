@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clapperboard, Star, Info, Shield, Scale, Briefcase, HelpCircle, ScrollText, Instagram, Cookie } from 'lucide-react';
+import { Clapperboard, Star, Info, Shield, Scale, Briefcase, HelpCircle, ScrollText, Instagram, Cookie, ClipboardList, Trophy, UserPlus } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SmartLink } from '../Common/SmartLink';
 import TikTokIcon from '../Common/TikTokIcon';
@@ -203,6 +203,39 @@ export const Footer: React.FC = () => {
                 >
                   <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
                   <span>Panduan Lengkap (FAQ)</span>
+                </SmartLink>
+              </li>
+              <li>
+                <SmartLink
+                  to="/kriteria-kritikus"
+                  className={`hover:text-white transition-colors flex items-center gap-1.5 py-2 ${
+                    currentView === 'critic-criteria' ? 'text-[#FF2E7E] font-semibold' : ''
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Kriteria Kritikus</span>
+                </SmartLink>
+              </li>
+              <li>
+                <SmartLink
+                  to="/panduan-leaderboard"
+                  className={`hover:text-white transition-colors flex items-center gap-1.5 py-2 ${
+                    currentView === 'panduan-leaderboard' ? 'text-[#FF2E7E] font-semibold' : ''
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Panduan Skor & Leaderboard</span>
+                </SmartLink>
+              </li>
+              <li>
+                <SmartLink
+                  to="/gabung-kritikus"
+                  className={`hover:text-white transition-colors flex items-center gap-1.5 py-2 ${
+                    currentView === 'critic-submission' ? 'text-[#FF2E7E] font-semibold' : ''
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Gabung Jadi Kritikus</span>
                 </SmartLink>
               </li>
               <li>

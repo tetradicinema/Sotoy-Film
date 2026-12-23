@@ -5275,7 +5275,10 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       [...SITE_NAV_LINKS, ...SITE_FOOTER_LINKS].map(link => link.href)
     );
     // Utility pages that stay in the human footer but are noindex.
-    const excludedHrefs = new Set(['/film-database', '/panduan']);
+    // /panduan-leaderboard is a noindex utility page kept in the human footer
+    // (excluded from the sitemap by design), so it must not appear in the bot
+    // site chrome.
+    const excludedHrefs = new Set(['/film-database', '/panduan', '/panduan-leaderboard']);
     const missingFromFooter = [...chromeHrefs].filter(
       href => !footerHrefs.has(href)
     );
