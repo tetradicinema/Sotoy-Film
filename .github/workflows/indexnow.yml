@@ -1,0 +1,36 @@
+name: IndexNow
+
+on:
+  schedule:
+    # 23:00 UTC = 06:00 WIB, after the 04:00 import and 05:00 sync
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+    inputs:
+      all:
+        description: 'Submit every URL in the live sitemap'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install tsx
+        run: npm install --no-save --no-audit --no-fund tsx
+      - name: Submit to IndexNow
+        env:
+          INPUT_ALL: ${{ github.event.inputs.all }}
+        run: |
+          if [[ "$INPUT_ALL" == "true" ]]; then
+            npx tsx scripts/indexnow.ts --all
+          else
+            npx tsx scripts/indexnow.ts --since-days 2
+          fi
