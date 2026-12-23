@@ -382,6 +382,15 @@ async function run() {
 
   fs.writeFileSync(sitemapDest, xml, 'utf-8');
 
+  // Static copy served straight from the CDN (no serverless function, no Firestore read at
+  // request time). Used to test whether Google can read a fast static sitemap. Only written
+  // from a real Firestore read; refreshed on every deploy.
+  if (!isOfflineFallback) {
+    const publicDir = path.join(rootDir, 'public');
+    if (!fs.existsSync(publicDir)) fs.mkdirSync(publicDir, { recursive: true });
+    fs.writeFileSync(path.join(publicDir, 'sitemap-static.xml'), xml, 'utf-8');
+  }
+
   console.log(`[Sitemap Builder] Successfully wrote ${totalUrls} URLs (${articlesCount} articles, ${filmsCount} films) to ${sitemapDest}`);
 
 }

@@ -52,3 +52,6 @@ Thumbs.db
 backups/
 
 .commandcode/
+
+# Generated at build by scripts/generate-sitemap.ts
+public/sitemap-static.xml
