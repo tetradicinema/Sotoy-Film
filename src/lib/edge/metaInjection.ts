@@ -1498,6 +1498,7 @@ const FILM_PREFETCH_NUMBER_FIELDS = [
   'year',
   'skorSotoy',
   'totalVotes',
+  'criticVotes',
   'criticsSkorSotoy',
   'scoreScale',
 ];
@@ -1746,6 +1747,10 @@ function fitPrefetchData(
     }
     const year = firstNumber(data.year);
     if (year !== undefined) minimal.year = year;
+    const totalVotes = firstNumber(data.totalVotes);
+    if (totalVotes !== undefined) minimal.totalVotes = totalVotes;
+    const criticVotes = firstNumber(data.criticVotes);
+    if (criticVotes !== undefined) minimal.criticVotes = criticVotes;
     const type = firstString(data.type);
     if (type !== undefined) minimal.type = type;
     return { data: minimal, json: buildPrefetchJson(kind, slug, minimal) };

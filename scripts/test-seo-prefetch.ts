@@ -22,6 +22,7 @@ import {
   readSeoLists,
   readSeoPrefetch,
 } from '../src/utils/seoPrefetch.js';
+import { hasFilmEditorialValue } from '../src/utils/filmIndexing.js';
 import {
   clearSeoListsCache,
   fetchListCollectionDocuments,
@@ -432,6 +433,7 @@ async function main(): Promise<void> {
     genres: ['Sci-Fi', 'Adventure'],
     skorSotoy: 9.1,
     totalVotes: 1200,
+    criticVotes: 2,
     criticsSkorSotoy: 9.4,
     whereToWatch: [{ platform: 'Netflix', type: 'stream', badgeColor: '#E50914' }],
     author: { name: 'Admin', email: 'admin@example.com' },
@@ -446,6 +448,33 @@ async function main(): Promise<void> {
   check(
     'film payload strips nested emails',
     !!filmSerialized && !filmSerialized.includes('admin@example.com')
+  );
+  check(
+    'film payload keeps totalVotes and criticVotes',
+    filmParsed?.data?.totalVotes === 1200 && filmParsed?.data?.criticVotes === 2
+  );
+  const mappedFilm = mapFilmData(filmParsed?.data || {}, 'dune-part-two');
+  check(
+    'mapFilmData preserves totalVotes and criticVotes from prefetch',
+    mappedFilm.totalVotes === 1200 && mappedFilm.criticVotes === 2
+  );
+  const criticPrefetchHtml = injectPrefetchData(FALLBACK_HTML_TEMPLATE, 'film', {
+    ...filmData,
+    id: 'critic-prefetch-film',
+    slug: 'critic-prefetch-film',
+    totalVotes: 1,
+    criticVotes: 1,
+  });
+  const criticPrefetchSerialized = extractPrefetchJson(criticPrefetchHtml);
+  let criticPrefetchParsed: any = null;
+  try {
+    criticPrefetchParsed = criticPrefetchSerialized ? JSON.parse(criticPrefetchSerialized) : null;
+  } catch {
+    criticPrefetchParsed = null;
+  }
+  check(
+    'prefetched film with criticVotes >= 1 and totalVotes < 3 is indexable',
+    hasFilmEditorialValue(mapFilmData(criticPrefetchParsed?.data || {}, 'critic-prefetch-film'))
   );
 
   // --- size cap -----------------------------------------------------------
@@ -473,6 +502,33 @@ async function main(): Promise<void> {
     hugeParsed !== null &&
       typeof hugeParsed.data?.content === 'string' &&
       hugeParsed.data.content.length < hugeContent.length
+  );
+
+  const oversizedFilmHtml = injectPrefetchData(FALLBACK_HTML_TEMPLATE, 'film', {
+    id: 'oversized-film',
+    slug: 'oversized-film',
+    title: 'Oversized Film',
+    curatorNote: hugeContent,
+    totalVotes: 1,
+    criticVotes: 2,
+  });
+  const oversizedFilmSerialized = extractPrefetchJson(oversizedFilmHtml);
+  let oversizedFilmParsed: any = null;
+  try {
+    oversizedFilmParsed = oversizedFilmSerialized ? JSON.parse(oversizedFilmSerialized) : null;
+  } catch {
+    oversizedFilmParsed = null;
+  }
+  check(
+    'oversized film falls back to a minimal payload below the cap',
+    !!oversizedFilmSerialized &&
+      oversizedFilmSerialized.length <= PREFETCH_MAX_LENGTH &&
+      oversizedFilmParsed?.data?.curatorNote === undefined
+  );
+  check(
+    'oversized film minimal fallback keeps totalVotes and criticVotes',
+    oversizedFilmParsed?.data?.totalVotes === 1 &&
+      oversizedFilmParsed?.data?.criticVotes === 2
   );
 
   // --- safe defaults for the detail pages ---------------------------------

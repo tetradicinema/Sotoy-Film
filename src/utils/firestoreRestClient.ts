@@ -54,7 +54,7 @@ const FILM_LIST_FIELDS = [
   'id', 'slug', 'tmdbId', 'title', 'originalTitle', 'type', 'year',
   'releaseDate', 'idReleaseDate', 'poster', 'backdrop', 'synopsis',
   'director', 'writer', 'studio', 'cast', 'genres', 'tags', 'originCountry',
-  'duration', 'skorSotoy', 'totalVotes', 'criticsSkorSotoy', 'whereToWatch',
+  'duration', 'skorSotoy', 'totalVotes', 'criticVotes', 'criticsSkorSotoy', 'whereToWatch',
   'trailerUrl', 'trailerTitle', 'relatedArticleIds', 'featuredRecommendation',
   'trendingRank', 'isRecentRelease', 'isPopularRelease', 'isPopularThisWeek',
   'curatorNote', 'scoreScale', 'collectionId', 'collectionName',

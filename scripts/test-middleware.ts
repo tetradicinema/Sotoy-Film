@@ -2998,6 +2998,22 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       criticResponse.headers.get('x-robots-tag') === 'all' &&
         getMetaContent(criticHtml, 'robots') === ''
     );
+    const criticPrefetchRaw = /<script id="seo-prefetch" type="application\/json">([\s\S]*?)<\/script>/.exec(
+      criticHtml
+    )?.[1];
+    let criticPrefetch: any = null;
+    try {
+      criticPrefetch = criticPrefetchRaw ? JSON.parse(criticPrefetchRaw) : null;
+    } catch {
+      criticPrefetch = null;
+    }
+    check(
+      'film with criticVotes > 0 prefetch keeps criticVotes and stays indexable',
+      criticPrefetch?.data?.criticVotes === 1 &&
+        criticPrefetch?.data?.totalVotes === 0 &&
+        getMetaContent(criticHtml, 'robots') === '' &&
+        criticResponse.headers.get('x-robots-tag') === 'all'
+    );
 
     const oneVoteResponse = await middleware(botRequest('/film/film-one-vote'));
     const oneVoteHtml = await oneVoteResponse.text();

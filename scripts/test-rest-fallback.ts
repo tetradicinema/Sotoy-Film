@@ -107,12 +107,16 @@ async function testPagination(): Promise<void> {
     urls[0]?.includes(':runQuery?key=') === true && !urls[0]?.includes('pageSize'),
     urls[0]
   );
+  const firstFilmFields = (bodies[0]?.structuredQuery?.select?.fields ?? []).map(
+    (field: { fieldPath?: string }) => field?.fieldPath
+  );
   check(
     'first request asks for the collection with offset 0 and limit 300',
     bodies[0]?.structuredQuery?.from?.[0]?.collectionId === 'films' &&
       bodies[0]?.structuredQuery?.offset === 0 &&
       bodies[0]?.structuredQuery?.limit === 300 &&
-      !('select' in (bodies[0]?.structuredQuery ?? {})),
+      firstFilmFields.includes('totalVotes') &&
+      firstFilmFields.includes('criticVotes'),
     JSON.stringify(bodies[0])
   );
   check(
