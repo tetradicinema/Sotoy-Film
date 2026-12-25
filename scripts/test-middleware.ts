@@ -1892,6 +1892,20 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
 
     check('bot film response injects <article> inside #root', root.includes('<article>'));
     check(
+      'indexable bot film body has site nav and footer chrome',
+      root.includes('aria-label="Navigasi situs"') &&
+        root.includes('aria-label="Footer situs"')
+    );
+    check(
+      'indexable bot film body has exactly one h1',
+      countMatches(root, /<h1\b/gi) === 1
+    );
+    check(
+      'indexable bot film body stays indexable',
+      getMetaContent(html, 'robots') === '' &&
+        response.headers.get('x-robots-tag') === 'all'
+    );
+    check(
       'bot film body contains the h1 title and year',
       root.includes('<h1>Breaking Bad (2008)</h1>')
     );
@@ -2927,6 +2941,12 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       seasonsResponse.headers.get('x-robots-tag') === 'noindex, follow'
     );
     check('/film/:slug/seasons title mentions all seasons', seasonsHtml.includes('Semua Season'));
+    const seasonsRoot = getRootContent(seasonsHtml);
+    check(
+      '/film/:slug/seasons stays without site chrome',
+      !seasonsRoot.includes('aria-label="Navigasi situs"') &&
+        !seasonsRoot.includes('aria-label="Footer situs"')
+    );
 
     const seasonResponse = await middleware(botRequest('/film/breaking-bad/season/2'));
     const seasonHtml = await seasonResponse.text();
@@ -2946,6 +2966,12 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
     check(
       '/film/:slug/season/:n title mentions the season number',
       seasonHtml.includes('Season 2')
+    );
+    const seasonRoot = getRootContent(seasonHtml);
+    check(
+      '/film/:slug/season/:n stays without site chrome',
+      !seasonRoot.includes('aria-label="Navigasi situs"') &&
+        !seasonRoot.includes('aria-label="Footer situs"')
     );
 
     const invalidSeasonResponse = await middleware(botRequest('/film/breaking-bad/season/abc'));
@@ -2979,6 +3005,12 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       'film with totalVotes 1 is noindex, follow',
       oneVoteResponse.headers.get('x-robots-tag') === 'noindex, follow' &&
         getMetaContent(oneVoteHtml, 'robots') === 'noindex, follow'
+    );
+    const oneVoteRoot = getRootContent(oneVoteHtml);
+    check(
+      'noindex film bot body stays without site chrome',
+      !oneVoteRoot.includes('aria-label="Navigasi situs"') &&
+        !oneVoteRoot.includes('aria-label="Footer situs"')
     );
 
     const threeVotesResponse = await middleware(botRequest('/film/film-three-votes'));
@@ -5270,6 +5302,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       '/kontak-bisnis',
       '/kategori/movies',
       '/artikel/published-article',
+      '/film/breaking-bad',
       '/user/author-1',
     ];
 
@@ -5304,7 +5337,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
   // Noindex bodies stay chrome-free
   {
     const noindexPages = [
-      '/film/breaking-bad',
+      '/film/votes-one-film',
       '/person/287-brad-pitt',
       '/franchise/119-the-lord-of-the-rings',
       '/people',

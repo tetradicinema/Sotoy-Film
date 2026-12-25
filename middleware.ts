@@ -1509,7 +1509,8 @@ export default async function middleware(request: Request): Promise<Response> {
 
     let bodyHtml: string;
     if (collection === 'films') {
-      bodyHtml = buildFilmBodyHtml(data);
+      const filmBodyHtml = buildFilmBodyHtml(data);
+      bodyHtml = filmRobots === undefined ? withSiteChrome(filmBodyHtml) : filmBodyHtml;
     } else {
       // "Baca juga" reuses the shared cached category scan (the same data the
       // category hubs render); no bespoke related-articles query is issued.
