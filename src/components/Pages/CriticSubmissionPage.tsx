@@ -1,10 +1,21 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Star, ShieldCheck, FileText, Send, CheckCircle2 } from 'lucide-react';
+import { SmartLink } from '../Common/SmartLink';
+import {
+  CRITIC_SUBMISSION_AGREEMENT,
+  CRITIC_SUBMISSION_CONTENT,
+  CRITIC_SUBMISSION_FORM_LABELS,
+  CRITIC_SUBMISSION_SUBMIT_LABEL,
+} from '../../content/criticPages';
 
 export const CriticSubmissionPage: React.FC = () => {
   const { navigateTo, isLoggedIn, setLoginModalOpen, showToast, currentUser, addCriticSubmission } = useApp();
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const content = CRITIC_SUBMISSION_CONTENT;
+  const aboutSection = content.sections.find(section => section.id === 'tentang-kritikus-sotoy')!;
+  const formSection = content.sections.find(section => section.id === 'formulir-pendaftaran')!;
+  const criteriaLink = aboutSection.links?.[0];
   const [formData, setFormData] = useState({
     fullName: '',
     publicationName: '',
@@ -73,10 +84,10 @@ export const CriticSubmissionPage: React.FC = () => {
           <Star className="w-8 h-8 text-[#FF2E7E] fill-current" />
         </div>
         <h1 className="text-3xl sm:text-4xl font-black text-white mb-4">
-          Critic Submission
+          {content.h1}
         </h1>
         <p className="text-slate-400 text-sm sm:text-base">
-          Apakah kamu memiliki pandangan kritis yang tajam tentang sinema? Daftar menjadi <strong className="text-white">Kritikus Sotoy</strong> (Kritikus Terverifikasi) dan jadikan suaramu bagian dari agregasi skor kurator film tahunan kami.
+          {content.intro[0]}
         </p>
       </div>
 
@@ -86,32 +97,34 @@ export const CriticSubmissionPage: React.FC = () => {
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
             <h2 className="text-lg font-bold text-white flex items-center gap-2 mb-4">
               <ShieldCheck className="w-5 h-5 text-[#FF2E7E]" />
-              Tentang Kritikus Sotoy
+              {aboutSection.heading}
             </h2>
             <p className="text-sm text-slate-400 mb-4 leading-relaxed">
-              Kami mencari suara-suara unik dan berdedikasi dalam kritik film. Sebagai kritikus terverifikasi, ulasan Anda akan berkontribusi langsung pada agregat <strong>Skor Sotoy Kritikus</strong> di database kami.
+              {aboutSection.paragraphs?.[0]}
             </p>
             <p className="text-sm text-slate-400 leading-relaxed mb-6">
-              Seleksi pendaftaran ini diadakan secara ketat <strong className="text-white">satu tahun sekali</strong> dan diseleksi langsung secara manual oleh kurator internal Sotoy Film untuk memastikan kualitas ulasan.
+              {aboutSection.paragraphs?.[1]}
             </p>
 
-            <button
-              onClick={() => navigateTo('critic-criteria')}
-              className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-2"
-            >
-              <FileText className="w-4 h-4" />
-              Baca Criteria Code Kami
-            </button>
+            {criteriaLink && (
+              <SmartLink
+                to={criteriaLink.href}
+                className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-2"
+              >
+                <FileText className="w-4 h-4" />
+                {criteriaLink.label}
+              </SmartLink>
+            )}
           </div>
         </div>
 
         {/* Application Form */}
         <div className="lg:col-span-3">
           <div className="bg-[#171717] border border-slate-800 rounded-3xl p-6 sm:p-8">
-            <h2 className="text-xl font-black text-white mb-6">Formulir Pendaftaran</h2>
+            <h2 className="text-xl font-black text-white mb-6">{formSection.heading}</h2>
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="space-y-1.5">
-                <label htmlFor="fullName" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Nama Lengkap</label>
+                <label htmlFor="fullName" className="text-xs font-bold text-slate-400 uppercase tracking-wider">{CRITIC_SUBMISSION_FORM_LABELS.fullName}</label>
                 <input
                   type="text"
                   id="fullName"
@@ -126,7 +139,7 @@ export const CriticSubmissionPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
-                  <label htmlFor="publicationName" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Nama Publikasi / Media</label>
+                  <label htmlFor="publicationName" className="text-xs font-bold text-slate-400 uppercase tracking-wider">{CRITIC_SUBMISSION_FORM_LABELS.publicationName}</label>
                   <input
                     type="text"
                     id="publicationName"
@@ -139,7 +152,7 @@ export const CriticSubmissionPage: React.FC = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="publicationUrl" className="text-xs font-bold text-slate-400 uppercase tracking-wider">URL Publikasi / Media</label>
+                  <label htmlFor="publicationUrl" className="text-xs font-bold text-slate-400 uppercase tracking-wider">{CRITIC_SUBMISSION_FORM_LABELS.publicationUrl}</label>
                   <input
                     type="url"
                     id="publicationUrl"
@@ -155,7 +168,7 @@ export const CriticSubmissionPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
-                  <label htmlFor="portfolioUrl" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Link Portofolio (Contoh Ulasan)</label>
+                  <label htmlFor="portfolioUrl" className="text-xs font-bold text-slate-400 uppercase tracking-wider">{CRITIC_SUBMISSION_FORM_LABELS.portfolioUrl}</label>
                   <input
                     type="url"
                     id="portfolioUrl"
@@ -168,7 +181,7 @@ export const CriticSubmissionPage: React.FC = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="twitterHandle" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Akun Twitter / X</label>
+                  <label htmlFor="twitterHandle" className="text-xs font-bold text-slate-400 uppercase tracking-wider">{CRITIC_SUBMISSION_FORM_LABELS.twitterHandle}</label>
                   <input
                     type="text"
                     id="twitterHandle"
@@ -182,7 +195,7 @@ export const CriticSubmissionPage: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="motivation" className="text-xs font-bold text-slate-400 uppercase tracking-wider">Mengapa kamu layak menjadi Kritikus Sotoy?</label>
+                <label htmlFor="motivation" className="text-xs font-bold text-slate-400 uppercase tracking-wider">{CRITIC_SUBMISSION_FORM_LABELS.motivation}</label>
                 <textarea
                   id="motivation"
                   name="motivation"
@@ -201,10 +214,10 @@ export const CriticSubmissionPage: React.FC = () => {
                   className="w-full py-4 rounded-xl bg-[#FF2E7E] text-slate-950 font-black text-sm hover:brightness-110 shadow-lg shadow-[#FF2E7E]/20 flex items-center justify-center gap-2 transition-all"
                 >
                   <Send className="w-4 h-4" />
-                  Kirim Pengajuan
+                  {CRITIC_SUBMISSION_SUBMIT_LABEL}
                 </button>
                 <p className="text-center text-[11px] text-slate-500 mt-4">
-                  Dengan mengirimkan formulir ini, Anda menyetujui syarat & ketentuan pengajuan kritikus Sotoy Film.
+                  {CRITIC_SUBMISSION_AGREEMENT}
                 </p>
               </div>
             </form>

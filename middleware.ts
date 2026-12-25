@@ -14,7 +14,7 @@ import {
   fetchAuthorProfileForSeo,
   fetchAuthorPublishedArticles,
 } from './src/lib/edge/firestoreRest.js';
-import { injectMetaTags, injectRootContent, injectPrefetchData, injectSeoLists, buildArticleBodyHtml, buildAuthorBodyHtml, buildFilmBodyHtml, buildAboutPageBodyHtml, buildEditorialGuidelinesBodyHtml, buildBusinessInquiriesBodyHtml, FALLBACK_HTML_TEMPLATE } from './src/lib/edge/metaInjection.js';
+import { injectMetaTags, injectRootContent, injectPrefetchData, injectSeoLists, buildArticleBodyHtml, buildAuthorBodyHtml, buildFilmBodyHtml, buildAboutPageBodyHtml, buildEditorialGuidelinesBodyHtml, buildBusinessInquiriesBodyHtml, buildCriticCriteriaBodyHtml, buildCriticSubmissionBodyHtml, FALLBACK_HTML_TEMPLATE } from './src/lib/edge/metaInjection.js';
 import {
   CATEGORY_HUB_LABELS,
   CATEGORY_SLUGS,
@@ -583,6 +583,10 @@ async function buildStaticRouteResponse(
   const isTermsPage = cleanPath === '/syarat-ketentuan';
   const isCommunityPage = cleanPath === '/komunitas';
   const isRecommendationsPage = cleanPath === '/rekomendasi-film';
+  const isCriticCriteriaPage =
+    cleanPath === '/kriteria-kritikus' || cleanPath === '/critic-criteria';
+  const isCriticSubmissionPage =
+    cleanPath === '/gabung-kritikus' || cleanPath === '/critic-submission';
 
   let films: any[] | null = null;
   let articles: any[] | null = null;
@@ -728,6 +732,10 @@ async function buildStaticRouteResponse(
     );
   } else if (isRecommendationsPage) {
     finalHtml = injectRootContent(finalHtml, withSiteChrome(buildRecommendationsBodyHtml()));
+  } else if (isCriticCriteriaPage) {
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildCriticCriteriaBodyHtml()));
+  } else if (isCriticSubmissionPage) {
+    finalHtml = injectRootContent(finalHtml, withSiteChrome(buildCriticSubmissionBodyHtml()));
   } else if (categoryBodyHtml) {
     finalHtml = injectRootContent(finalHtml, withSiteChrome(categoryBodyHtml));
   }

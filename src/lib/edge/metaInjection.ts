@@ -16,6 +16,10 @@ import {
   type ContentLink,
   type StaticPageContent,
 } from '../../content/aboutPages.js';
+import {
+  CRITIC_CRITERIA_CONTENT,
+  CRITIC_SUBMISSION_CONTENT,
+} from '../../content/criticPages.js';
 
 /**
  * Attribute React Helmet uses to recognise the tags it owns. Marking the
@@ -1232,6 +1236,16 @@ export function buildEditorialGuidelinesBodyHtml(): string {
 /** Crawler body for /kontak-bisnis and /business-inquiries. */
 export function buildBusinessInquiriesBodyHtml(): string {
   return buildSharedStaticPageBodyHtml(BUSINESS_INQUIRIES_CONTENT);
+}
+
+/** Crawler body for /kriteria-kritikus and /critic-criteria. */
+export function buildCriticCriteriaBodyHtml(): string {
+  return buildSharedStaticPageBodyHtml(CRITIC_CRITERIA_CONTENT);
+}
+
+/** Crawler body for /gabung-kritikus and /critic-submission. */
+export function buildCriticSubmissionBodyHtml(): string {
+  return buildSharedStaticPageBodyHtml(CRITIC_SUBMISSION_CONTENT);
 }
 
 /**

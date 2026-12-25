@@ -48,6 +48,13 @@ import {
   EDITORIAL_GUIDELINES_CONTENT,
 } from '../src/content/aboutPages.js';
 import {
+  CRITIC_CRITERIA_CONTENT,
+  CRITIC_SUBMISSION_AGREEMENT,
+  CRITIC_SUBMISSION_CONTENT,
+  CRITIC_SUBMISSION_FORM_LABELS,
+  CRITIC_SUBMISSION_SUBMIT_LABEL,
+} from '../src/content/criticPages.js';
+import {
   CATEGORY_CONTENT,
   CATEGORY_SLUGS,
 } from '../src/content/categoryPages.js';
@@ -3995,6 +4002,14 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
         path: '/rekomendasi-film',
         h1: 'Rekomendasi Film Sesuai Mood & Platform Streaming',
       },
+      {
+        path: '/kriteria-kritikus',
+        h1: 'Kriteria & Panduan Penilaian Kurator Kritikus',
+      },
+      {
+        path: '/gabung-kritikus',
+        h1: 'Program Kurator Kritikus Film Terverifikasi',
+      },
     ];
 
     const pageHtml: Record<string, string> = {};
@@ -4006,6 +4021,7 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       const root = getRootContent(html);
       const robotsMeta = getMetaContent(html, 'robots');
 
+      check(`${page.path} bot body returns 200`, response.status === 200);
       check(
         `${page.path} bot body has exactly one h1`,
         countMatches(root, /<h1\b/gi) === 1 &&
@@ -4080,6 +4096,57 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       ['movies', 'series', 'animation', 'cinema-gear', 'film-studies'].every(
         slug => recommendationsRoot.includes(`href="/kategori/${slug}"`)
       )
+    );
+
+    const criteriaRoot = getRootContent(pageHtml['/kriteria-kritikus']);
+    check(
+      'critic criteria body carries the intro, section headings, and criteria list items',
+      criteriaRoot.includes(`<p>${escapeHtml(CRITIC_CRITERIA_CONTENT.intro[0])}</p>`) &&
+        CRITIC_CRITERIA_CONTENT.sections.every(section =>
+          criteriaRoot.includes(`<h2>${escapeHtml(section.heading)}</h2>`)
+        ) &&
+        CRITIC_CRITERIA_CONTENT.sections.every(section =>
+          (section.bullets ?? []).every(bullet =>
+            criteriaRoot.includes(`<li>${escapeHtml(bullet)}</li>`)
+          )
+        )
+    );
+    check(
+      'critic criteria body links to /gabung-kritikus',
+      criteriaRoot.includes(
+        `<a href="/gabung-kritikus">${escapeHtml('Siap Bergabung? Kembali ke Form Pengajuan')}</a>`
+      )
+    );
+    check('critic criteria body keeps balanced tags', hasBalancedTags(criteriaRoot));
+
+    const criticSubmissionRoot = getRootContent(pageHtml['/gabung-kritikus']);
+    check(
+      'critic submission body carries the intro, program description, and form fields',
+      criticSubmissionRoot.includes(
+        `<p>${escapeHtml(CRITIC_SUBMISSION_CONTENT.intro[0])}</p>`
+      ) &&
+        criticSubmissionRoot.includes('<h2>Tentang Kritikus Sotoy</h2>') &&
+        CRITIC_SUBMISSION_CONTENT.sections
+          .find(section => section.id === 'tentang-kritikus-sotoy')
+          ?.paragraphs?.every(paragraph =>
+            criticSubmissionRoot.includes(`<p>${escapeHtml(paragraph)}</p>`)
+          ) &&
+        criticSubmissionRoot.includes('<h2>Formulir Pendaftaran</h2>') &&
+        Object.values(CRITIC_SUBMISSION_FORM_LABELS).every(label =>
+          criticSubmissionRoot.includes(`<li>${escapeHtml(label)}</li>`)
+        ) &&
+        criticSubmissionRoot.includes(`<li>${escapeHtml(CRITIC_SUBMISSION_SUBMIT_LABEL)}</li>`) &&
+        criticSubmissionRoot.includes(`<p>${escapeHtml(CRITIC_SUBMISSION_AGREEMENT)}</p>`)
+    );
+    check(
+      'critic submission body links to /kriteria-kritikus',
+      criticSubmissionRoot.includes(
+        '<a href="/kriteria-kritikus">Baca Criteria Code Kami</a>'
+      )
+    );
+    check(
+      'critic submission body keeps balanced tags',
+      hasBalancedTags(criticSubmissionRoot)
     );
   }
 
