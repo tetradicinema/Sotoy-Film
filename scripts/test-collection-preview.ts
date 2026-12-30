@@ -241,6 +241,18 @@ setDoc('films/breaking-bad', {
   synopsis: S('Chemistry teacher turned meth lord.'),
   poster: S('/breaking-bad-poster.png'),
   director: S('Vince Gilligan'),
+  criticVotes: { integerValue: '1' },
+  totalVotes: { integerValue: '0' },
+});
+
+setDoc('films/no-editorial-film', {
+  title: S('No Editorial Film'),
+  year: S('2020'),
+  synopsis: S('A film catalog entry without Sotoy editorial evidence.'),
+  poster: S('/no-editorial-poster.png'),
+  director: S('Some Director'),
+  criticVotes: { integerValue: '0' },
+  totalVotes: { integerValue: '0' },
 });
 
 setDoc('articles/published-article', {
@@ -552,7 +564,7 @@ async function runMiddlewareTests() {
   );
   assert(
     previewHtml.includes(
-      '<link rel="canonical" href="https://www.sotoyfilm.my.id/koleksi/budi/film-poster" />'
+      '<link rel="canonical" href="https://www.sotoyfilm.my.id/koleksi/budi/film-poster" data-rh="true" />'
     ),
     'collection HTML uses the canonical /koleksi/:userId/:collectionId URL'
   );
@@ -618,6 +630,24 @@ async function runMiddlewareTests() {
     filmResponse.headers.get('x-robots-tag'),
     'all',
     'film x-robots-tag is unchanged'
+  );
+
+  // A TMDB film without Sotoy editorial evidence stays noindex, follow.
+  const noEditorialResponse = await middleware(
+    requestFor('/film/no-editorial-film', GOOGLEBOT)
+  );
+  const noEditorialHtml = await noEditorialResponse.text();
+  assert(
+    noEditorialResponse.status === 200 &&
+      noEditorialHtml.includes(
+        '<meta name="robots" content="noindex, follow" />'
+      ),
+    'film without editorial value gets noindex, follow robots meta'
+  );
+  assertEquals(
+    noEditorialResponse.headers.get('x-robots-tag'),
+    'noindex, follow',
+    'film without editorial value gets noindex, follow x-robots-tag'
   );
 
   // Article path must remain unchanged.
