@@ -145,6 +145,13 @@ export interface Article {
   createdAt?: string;
   readTime: string;
   skorSotoy?: number; // legacy/optional, but articles do not show rating stars
+  /** 1-10 review score; required for all review articles (reviews & gear-reviews). */
+  reviewRating?: number;
+  /** Product under review for gear-reviews (required for that sub-category). */
+  reviewedProduct?: {
+    name: string;
+    brand?: string;
+  };
   featured?: boolean;
   heroSlider?: boolean;
   views: number;
@@ -276,6 +283,20 @@ export interface UserRating {
   views?: number;
   commentsCount?: number;
   featured?: boolean;
+  /** Where this rating came from; article-managed ratings are edited via their article. */
+  source?: 'manual' | 'article';
+  /** Source article id when the rating is managed by a review article. */
+  sourceArticleId?: string;
+  updatedAt?: string;
+  /** Attached Sotoy article (plain article id, never a free-form URL). */
+  attachedArticleId?: string;
+  /** Attached uploaded review image (review_media/ object). */
+  image?: {
+    url: string;
+    storagePath: string;
+    width: number;
+    height: number;
+  };
 }
 
 export interface BuzzReply {
