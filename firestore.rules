@@ -111,6 +111,30 @@ service cloud.firestore {
         data.uploadedAt is string && data.uploadedAt.size() <= 128;
     }
 
+    // Optional review metadata on editorial articles. Both fields are allowed
+    // to be absent (legacy/non-review articles), but when present they must be
+    // well-formed: reviewRating is on the 1-10 scale and reviewedProduct is
+    // { name (required, non-empty), brand? } with no unknown keys.
+    function isValidArticleReviewFields(data) {
+      return (!('reviewRating' in data) || (
+          data.reviewRating is number &&
+          data.reviewRating >= 1.0 &&
+          data.reviewRating <= 10.0
+        )) &&
+        (!('reviewedProduct' in data) || (
+          data.reviewedProduct is map &&
+          data.reviewedProduct.keys().hasAll(['name']) &&
+          data.reviewedProduct.keys().hasOnly(['name', 'brand']) &&
+          data.reviewedProduct.name is string &&
+          data.reviewedProduct.name.size() > 0 &&
+          data.reviewedProduct.name.size() <= 200 &&
+          (!('brand' in data.reviewedProduct) || (
+            data.reviewedProduct.brand is string &&
+            data.reviewedProduct.brand.size() <= 120
+          ))
+        ));
+    }
+
     function isValidArticle(data) {
       return data.keys().hasAll(['id', 'title', 'content', 'category', 'author']) &&
         data.id is string && data.id.size() <= 128 &&
@@ -122,7 +146,8 @@ service cloud.firestore {
         data.author is map &&
         data.author.id is string &&
         // TODO: migrate these hardcoded UIDs to role-based checks only — the users/{uid}.role check below already covers them; remove after verifying those user docs have the correct role field.
-        (data.author.id == request.auth.uid || isAdmin() || isWriter() || request.auth.uid == '0PCmaBvJrzeaQgpf3sSTC4mnsh02' || request.auth.uid == 'Jm0raI2h47TJG9ZtZAR1HLVcjSj2');
+        (data.author.id == request.auth.uid || isAdmin() || isWriter() || request.auth.uid == '0PCmaBvJrzeaQgpf3sSTC4mnsh02' || request.auth.uid == 'Jm0raI2h47TJG9ZtZAR1HLVcjSj2') &&
+        isValidArticleReviewFields(data);
     }
 
     function isValidFilmItem(data) {
@@ -163,7 +188,13 @@ service cloud.firestore {
           data.userRole in ['warga_sotoy', 'si_paling_sotoy', 'penulis_sotoy', 'admin'] &&
           (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
            data.userRole == getUserData().role)
-        ));
+        )) &&
+        // source / sourceArticleId are server-owned (written by the review
+        // sync trigger via Admin SDK, which bypasses rules). Clients can never
+        // set them; article-managed ratings are edited only through their
+        // article, while likes-only updates still use their own branch below.
+        !('source' in data) &&
+        !('sourceArticleId' in data);
     }
 
     // Season / episode scores. One deterministic document per user per target:
@@ -554,19 +585,17 @@ service cloud.firestore {
 
     match /articles/{articleId} {
       allow read: if true;
-      allow create: if isSignedIn() && !isSuspended() && isValidId(articleId) && isValidArticle(incoming()) && (
-        isWriter() ||
-        isAdmin() ||
-        // TODO: migrate these hardcoded UIDs to role-based checks only — the users/{uid}.role check below already covers them; remove after verifying those user docs have the correct role field.
-        request.auth.uid == '0PCmaBvJrzeaQgpf3sSTC4mnsh02' ||
-        request.auth.uid == 'Jm0raI2h47TJG9ZtZAR1HLVcjSj2' ||
-        incoming().author.id == request.auth.uid
-      );
+      // Editor access is mirrored from the client editor gate: only roles that
+      // can open the editor (isWriter covers penulis_sotoy/admin roles, the
+      // legacy UID list, and the verified admin email) may create or update
+      // article content. Owner checks still apply on update; stats-only
+      // updates (views/likes/commentsCount) remain open to any signed-in user.
+      allow create: if isSignedIn() && !isSuspended() && isValidId(articleId) && isValidArticle(incoming()) && isWriter();
       allow update: if isSignedIn() && !isSuspended() && isValidId(articleId) && (
-        (isValidArticle(incoming()) && (
+        (isWriter() && isValidArticle(incoming()) && (
           isOwner(existing().author.id) || 
           isAdmin() || 
-          // TODO: migrate these hardcoded UIDs to role-based checks only — the users/{uid}.role check below already covers them; remove after verifying those user docs have the correct role field.
+          // TODO: migrate these hardcoded UIDs to role-based checks only - the users/{uid}.role check below already covers them; remove after verifying those user docs have the correct role field.
           (request.auth.uid == '0PCmaBvJrzeaQgpf3sSTC4mnsh02' && (existing().author.id == request.auth.uid || incoming().author.id == request.auth.uid)) ||
           (request.auth.uid == 'Jm0raI2h47TJG9ZtZAR1HLVcjSj2' && (existing().author.id == request.auth.uid || incoming().author.id == request.auth.uid))
         )) ||
@@ -599,6 +628,12 @@ service cloud.firestore {
     match /article_versions/{versionId} {
       allow read: if isSignedIn() && (isWriter() || isAdmin());
       allow create, update, delete: if isSignedIn() && (isWriter() || isAdmin());
+    }
+
+    // Server-only sync links written by Cloud Functions (Admin SDK bypasses
+    // rules). No client read or write access.
+    match /articleReviewLinks/{articleId} {
+      allow read, write: if false;
     }
 
     match /films/{filmId} {
@@ -643,14 +678,24 @@ service cloud.firestore {
     match /ratings/{ratingId} {
       allow read: if true;
       allow create: if isSignedIn() && isVerifiedUser() && !isSuspended() && isValidId(ratingId) && isValidUserRating(incoming());
-      allow update: if isSignedIn() && (
+      // source / sourceArticleId are server-owned: no client update may add,
+      // change, or remove them (including by omitting them from a full
+      // overwrite of an article-managed rating). likes-only updates remain
+      // allowed on article-managed ratings.
+      allow update: if isSignedIn() &&
+        !incoming().diff(existing()).affectedKeys().hasAny(['source', 'sourceArticleId']) && (
         (!isSuspended() && isOwner(existing().userId) && isVerifiedUser() && isValidUserRating(incoming())) ||
         (!isSuspended() && isVerifiedUser() && incoming().diff(existing()).affectedKeys().hasOnly(['likes']) && isValidLikesDelta()) ||
         // Critic-owner branch: previously unvalidated (any field, any value).
         // It must now pass the same validation as every other rating update.
         (isCritic() && isOwner(existing().userId) && !isSuspended() && isValidUserRating(incoming()))
       );
-      allow delete: if isSignedIn() && (isOwner(existing().userId) || isAdmin() || (isCritic() && isOwner(existing().userId)));
+      // Article-managed ratings can only be removed through their article
+      // (server trigger); admins keep moderation delete access.
+      allow delete: if isSignedIn() && (
+        isAdmin() ||
+        (isOwner(existing().userId) && !('source' in existing()) && !('sourceArticleId' in existing()))
+      );
 
       match /likedBy/{userId} {
         allow read: if true;

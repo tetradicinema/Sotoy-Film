@@ -161,6 +161,71 @@ export const computeFilmAggregate = (
   };
 };
 
+/** Minimal film-document shape needed to recompute the persisted aggregate. */
+export interface FilmAggregateSource {
+  skorSotoy?: unknown;
+  criticsSkorSotoy?: unknown;
+  totalVotes?: unknown;
+  baseSkorSotoy?: unknown;
+  baseCriticsSkorSotoy?: unknown;
+  scoreScale?: unknown;
+}
+
+/** Complete persisted aggregate patch written to `films/{filmId}`. */
+export interface FilmAggregateUpdate {
+  skorSotoy: number;
+  totalVotes: number;
+  criticsSkorSotoy: number;
+  criticVotes: number;
+  baseSkorSotoy: number;
+  baseCriticsSkorSotoy: number;
+  scoreScale: 10;
+}
+
+/**
+ * Resolves the persisted starting bases and computes the full aggregate patch
+ * for a film document. Used by both the client (AppContext
+ * `recomputeFilmAggregate`) and the server rating trigger so the two converge:
+ * legacy (scoreScale undefined) 5-scale values are doubled once here, and a
+ * persisted base is never re-derived from an already computed average.
+ */
+export const computeFilmAggregateUpdate = (
+  film: FilmAggregateSource | null | undefined,
+  ratings: RatingScoreInput[] | null | undefined
+): FilmAggregateUpdate => {
+  const isLegacyFilm = Boolean(film) && film?.scoreScale === undefined;
+  const toBase = (value: unknown): number => {
+    const num = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+    const doubled = isLegacyFilm && num > 0 && num <= 5.0 ? Number((num * 2).toFixed(1)) : num;
+    return Math.min(10, Math.max(0, doubled));
+  };
+  const storedSkor = toBase(film?.skorSotoy);
+  const storedCritics = toBase(film?.criticsSkorSotoy || film?.skorSotoy);
+  const storedVotes =
+    typeof film?.totalVotes === 'number' && Number.isFinite(film.totalVotes)
+      ? film.totalVotes
+      : 0;
+  const hasBaseSkor = typeof film?.baseSkorSotoy === 'number';
+  const hasBaseCritics = typeof film?.baseCriticsSkorSotoy === 'number';
+  const baseSkorSotoy = hasBaseSkor
+    ? toBase(film?.baseSkorSotoy)
+    : storedVotes > 0
+      ? storedCritics
+      : storedSkor;
+  const baseCriticsSkorSotoy = hasBaseCritics ? toBase(film?.baseCriticsSkorSotoy) : storedCritics;
+
+  const aggregate = computeFilmAggregate(ratings, { baseSkorSotoy, baseCriticsSkorSotoy });
+  return {
+    skorSotoy: aggregate.skorSotoy,
+    totalVotes: aggregate.totalVotes,
+    criticsSkorSotoy: aggregate.criticsSkorSotoy,
+    criticVotes: aggregate.criticVotes,
+    baseSkorSotoy,
+    baseCriticsSkorSotoy,
+    scoreScale: aggregate.scoreScale,
+  };
+};
+
 /** Minimal film-document shape needed by the display resolver. */
 export interface FilmDisplayScoreInput {
   skorSotoy?: unknown;

@@ -73,7 +73,10 @@
     "test:embeds": "node --import tsx scripts/test-embeds.ts && node --import tsx scripts/test-embeds.iframe.ts",
     "test:tmdb-media-type": "node --import tsx scripts/test-tmdb-media-type.ts",
     "test:article-review": "node --import tsx scripts/test-article-review.ts",
-    "test:review-jsonld": "node --import tsx scripts/test-review-jsonld.ts"
+    "test:review-jsonld": "node --import tsx scripts/test-review-jsonld.ts",
+    "test:functions": "npm --prefix functions test",
+    "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-sotoy-review-rules --config firebase.rules-test.json \"node --import tsx --test scripts/test-firestore-rules.ts\"",
+    "test:rules:run": "node --import tsx --test scripts/test-firestore-rules.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -112,6 +115,7 @@
     "tiptap-markdown": "^0.9.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@tailwindcss/vite": "^4.1.14",
     "@types/dompurify": "^3.2.0",
     "@types/express": "^5.0.6",

@@ -61,7 +61,7 @@ import {
   INITIAL_BUZZ,
   INITIAL_RATINGS,
 } from '../data/mockData';
-import { computeFilmAggregate } from '../utils/filmRatings';
+import { computeFilmAggregateUpdate } from '../utils/filmRatings';
 import { UNAVAILABLE_AUTHOR } from '../utils/resolveAuthor';
 import {
   AuthMode,
@@ -5973,36 +5973,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ratingDocs.push(docSnap.data() as UserRating);
       });
 
-      // Resolve the starting (base) values. Bases are 0..10 on the 1-10
-      // scale; a legacy film (scoreScale undefined) stores 5-scale values
-      // that read-time doubling would display doubled, so the lazy init
-      // applies the same doubling. Once a base exists it is used as-is and
-      // never re-derived from an already computed average.
+      // Resolve the starting (base) values and compute the aggregate with the
+      // same pure helper the server rating trigger uses (legacy 5-scale
+      // doubling, preserved bases, fallbacks) so client and server converge.
       const filmData = filmSnap.exists() ? (filmSnap.data() as Partial<FilmItem>) : undefined;
-      const isLegacyFilm = filmData ? filmData.scoreScale === undefined : false;
-      const toBase = (value: unknown): number => {
-        const num = typeof value === 'number' && Number.isFinite(value) ? value : 0;
-        const doubled = isLegacyFilm && num > 0 && num <= 5.0 ? Number((num * 2).toFixed(1)) : num;
-        return Math.min(10, Math.max(0, doubled));
-      };
-      const storedSkor = toBase(filmData?.skorSotoy);
-      const storedCritics = toBase(filmData?.criticsSkorSotoy || filmData?.skorSotoy);
-      const hasBaseSkor = typeof filmData?.baseSkorSotoy === 'number';
-      const hasBaseCritics = typeof filmData?.baseCriticsSkorSotoy === 'number';
-      const baseSkorSotoy = hasBaseSkor
-        ? toBase(filmData?.baseSkorSotoy)
-        : ((filmData?.totalVotes ?? 0) > 0 ? storedCritics : storedSkor);
-      const baseCriticsSkorSotoy = hasBaseCritics ? toBase(filmData?.baseCriticsSkorSotoy) : storedCritics;
-
-      const aggregate = computeFilmAggregate(ratingDocs, { baseSkorSotoy, baseCriticsSkorSotoy });
-      const aggregateWrite = {
-        skorSotoy: aggregate.skorSotoy,
-        totalVotes: aggregate.totalVotes,
-        criticsSkorSotoy: aggregate.criticsSkorSotoy,
-        criticVotes: aggregate.criticVotes,
-        baseSkorSotoy,
-        baseCriticsSkorSotoy,
-        scoreScale: aggregate.scoreScale,
+      const aggregateWrite: Record<string, any> = {
+        ...computeFilmAggregateUpdate(filmData, ratingDocs),
       };
       await updateDoc(doc(db, 'films', filmId), aggregateWrite);
       // Mirror the recomputed aggregate into local films state.
