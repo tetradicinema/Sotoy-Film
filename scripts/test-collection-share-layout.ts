@@ -443,7 +443,7 @@ assert(
 );
 
 // ---------------------------------------------------------------------------
-// Story vs feed formats (9:16 unchanged, 4:5 fits inside 1350)
+// Story vs feed formats (9:16 unchanged, 1080x1440 feed)
 // ---------------------------------------------------------------------------
 const storyMetrics = getCollectionShareMetrics('story');
 const feedMetrics = getCollectionShareMetrics('feed');
@@ -480,16 +480,16 @@ assert(
 
 assert(
   feedMetrics.height === COLLECTION_FEED_HEIGHT &&
-    feedMetrics.height === 1350 &&
+    feedMetrics.height === 1440 &&
     feedMetrics.width === 1080 &&
-    feedMetrics.wallHeight === 810 &&
+    feedMetrics.wallHeight === 900 &&
     feedMetrics.wallSeparator === COLLECTION_WALL_SEPARATOR &&
-    feedMetrics.panelTop === 816 &&
+    feedMetrics.panelTop === 906 &&
     feedMetrics.panelTop ===
       feedMetrics.wallHeight + feedMetrics.wallSeparator &&
-    feedMetrics.wallHeight / feedMetrics.height >= 0.58 &&
-    feedMetrics.wallHeight / feedMetrics.height <= 0.62,
-  'collection feed metrics: 1080x1350 with a poster wall at 60% of the canvas'
+    feedMetrics.wallHeight / feedMetrics.height >= 0.6 &&
+    feedMetrics.wallHeight / feedMetrics.height <= 0.65,
+  'collection feed metrics: 1080x1440 with a 900px poster wall above the panel'
 );
 
 assert(
@@ -509,7 +509,7 @@ assert(
     feedMetrics.pillFontBase === 32 &&
     feedMetrics.pillFontMin === 22 &&
     feedMetrics.pillPaddingX === 38 &&
-    feedMetrics.footerTop === 1262,
+    feedMetrics.footerTop === 1352,
   'collection feed metrics: bigger title with the 9:16 pill and footer typography'
 );
 
@@ -733,19 +733,19 @@ assert(
 );
 
 assert(
-  close(watchlistFeed.titleTop, 850.8) &&
-    close(watchlistFeed.titleTop + watchlistFeed.titleHeight, 1125.2) &&
-    close(watchlistFeed.pillTop, 1145.2) &&
-    close(watchlistFeed.pillTop + watchlistFeed.pillHeight, 1229.2),
-  'collection feed: two-line title and pill keep the expected 4:5 y positions'
+  close(watchlistFeed.titleTop, 940.8) &&
+    close(watchlistFeed.titleTop + watchlistFeed.titleHeight, 1215.2) &&
+    close(watchlistFeed.pillTop, 1235.2) &&
+    close(watchlistFeed.pillTop + watchlistFeed.pillHeight, 1319.2),
+  'collection feed: two-line title and pill keep the expected 1080x1440 y positions'
 );
 
 assert(
-  close(shortFeed.titleTop, 919.4) &&
-    close(shortFeed.titleTop + shortFeed.titleHeight, 1056.6) &&
-    close(shortFeed.pillTop, 1076.6) &&
-    close(shortFeed.pillTop + shortFeed.pillHeight, 1160.6),
-  'collection feed: one-line title and pill keep the expected 4:5 y positions'
+  close(shortFeed.titleTop, 1009.4) &&
+    close(shortFeed.titleTop + shortFeed.titleHeight, 1146.6) &&
+    close(shortFeed.pillTop, 1166.6) &&
+    close(shortFeed.pillTop + shortFeed.pillHeight, 1250.6),
+  'collection feed: one-line title and pill keep the expected 1080x1440 y positions'
 );
 
 const storyExplicit = getCollectionStoryPanelLayout({

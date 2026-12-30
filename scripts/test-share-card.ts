@@ -9,6 +9,8 @@ import {
 } from '../src/utils/shareCardText';
 import {
   buildFilmShareLayout,
+  BUZZ_CARD_FEED_H,
+  BUZZ_CARD_H,
   FILM_TEXT_GAP_RATIO,
   FILM_TEXT_LINE_HEIGHT_RATIO,
   FILM_TITLE_LINE_HEIGHT_RATIO,
@@ -466,15 +468,16 @@ const runTests = () => {
       filmFeedCard.titleFontSize * filmFeedCard.titleLineHeight * 2,
     'film feed: the rating pill is smaller than a two-line title block'
   );
+  const filmFeedHeight = getFilmShareLayoutMetrics('feed').height;
   assert(
     filmFeedCard.reviewerBottom <= filmFeedCard.footerDividerY &&
-      filmFeedCard.footerTextY + 20 <= 1350,
-    'film feed: reviewer and footer stay inside the 1350px canvas'
+      filmFeedCard.footerTextY + 20 <= filmFeedHeight,
+    `film feed: reviewer and footer stay inside the ${filmFeedHeight}px canvas`
   );
 
   (['story', 'feed'] as ShareFormat[]).forEach((format) => {
     const layout = format === 'story' ? filmStoryCard : filmFeedCard;
-    const height = format === 'story' ? 1920 : 1350;
+    const height = getFilmShareLayoutMetrics(format).height;
     const divider = format === 'story' ? 1795 : 1225;
     assert(
       layout.startY >= 0 &&
@@ -641,17 +644,35 @@ const runTests = () => {
   );
 
   const noTagFeed = getBuzzCardLayout(noTagBuzz, 'feed');
-  assertEquals(noTagFeed.height, 1350, 'buzz feed: 1350px tall');
-  assertEquals(noTagFeed.footerPrimaryY, 1287, 'buzz feed: footer primary y');
-  assertEquals(noTagFeed.footerSecondaryY, 1313, 'buzz feed: footer secondary y');
+  const feedScale = BUZZ_CARD_FEED_H / BUZZ_CARD_H;
+  assertEquals(
+    noTagFeed.height,
+    BUZZ_CARD_FEED_H,
+    `buzz feed: ${BUZZ_CARD_FEED_H}px tall`
+  );
+  assertEquals(
+    noTagFeed.scale,
+    feedScale,
+    'buzz feed: scales from the story height'
+  );
+  assertEquals(
+    noTagFeed.footerPrimaryY,
+    Math.round(noTagStory.footerPrimaryY * feedScale),
+    'buzz feed: footer primary y'
+  );
+  assertEquals(
+    noTagFeed.footerSecondaryY,
+    Math.round(noTagStory.footerSecondaryY * feedScale),
+    'buzz feed: footer secondary y'
+  );
   assert(
     noTagFeed.cardY >= noTagFeed.topSafe &&
       noTagFeed.cardY + noTagFeed.cardH <= noTagFeed.bottomSafe,
     'buzz feed: no-tag card stays inside the safe area'
   );
   assert(
-    noTagFeed.footerPrimaryY + 30 * noTagFeed.scale <= 1350 &&
-      noTagFeed.footerSecondaryY + 22 * noTagFeed.scale <= 1350,
+    noTagFeed.footerPrimaryY + 30 * noTagFeed.scale <= noTagFeed.height &&
+      noTagFeed.footerSecondaryY + 22 * noTagFeed.scale <= noTagFeed.height,
     'buzz feed: footer text fits inside the canvas'
   );
 
