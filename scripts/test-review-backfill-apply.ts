@@ -267,7 +267,7 @@ test('precondition skip: stale lastUpdateTime skips the article without writing 
   assert.equal(mock.docs.get('art-race')!.data.reviewRating, 6);
 });
 
-test('skips non-live and already-equal articles without writes or backup', async t => {
+test('not-found/not-live do not sync; live already-equal syncs without article writes or backup', async t => {
   const backupDir = await makeTempBackupDir(t);
   const mock = createMockFirestore({
     'art-draft': makeArticle({ id: 'art-draft', status: 'draft', reviewRating: 5 }),
@@ -280,6 +280,7 @@ test('skips non-live and already-equal articles without writes or backup', async
     manifest: [
       { articleId: 'art-draft', rating: 7 },
       { articleId: 'art-equal', rating: 8 },
+      { articleId: 'art-missing', rating: 9 },
     ],
     store,
     syncArticle: sync.syncArticle,
@@ -289,15 +290,20 @@ test('skips non-live and already-equal articles without writes or backup', async
   });
 
   assert.equal(summary.updated, 0);
-  assert.equal(summary.skipped, 2);
+  assert.equal(summary.skipped, 3);
   assert.equal(summary.results[0].reason, 'not-live');
+  assert.equal(summary.results[0].sync, undefined);
   assert.equal(summary.results[1].reason, 'already-equal');
+  assert.equal(summary.results[1].sync?.shadowLogged, true);
+  assert.equal(summary.results[2].reason, 'not-found');
+  assert.equal(summary.results[2].sync, undefined);
   assert.equal(mock.updates.length, 0);
-  assert.equal(sync.syncCalls.length, 0);
+  assert.equal(sync.syncCalls.length, 1, 'only the live already-equal article syncs');
+  assert.equal(sync.syncCalls[0].articleId, 'art-equal');
   assert.equal(summary.backupPath, null);
 });
 
-test('idempotent re-run: second apply skips already-equal articles and makes no new writes', async t => {
+test('idempotent re-run: second apply syncs already-equal article with zero new writes', async t => {
   const backupDir = await makeTempBackupDir(t);
   const article = makeArticle({ id: 'art-1', reviewRating: 6 });
   const mock = createMockFirestore({ 'art-1': article });
@@ -342,8 +348,119 @@ test('idempotent re-run: second apply skips already-equal articles and makes no 
   assert.equal(second.results[0].reason, 'already-equal');
   assert.equal(second.backupPath, null);
   assert.equal(mock.updates.length, 1, 'no second article write');
-  assert.equal(sync.syncCalls.length, 1, 'sync only runs after an actual article write');
+  assert.equal(sync.syncCalls.length, 2, 'already-equal article still runs idempotent sync');
+  assert.equal(second.results[0].sync?.changed, 0, 'second sync applies zero writes');
   assert.equal(sync.syncStore.writes.length, writesAfterFirst, 'no extra rating/link writes');
+});
+
+test('shadow run then apply run on same article creates exactly one rating and link; next apply makes zero writes', async t => {
+  const backupDir = await makeTempBackupDir(t);
+  const article = makeArticle({ id: 'art-recover', reviewRating: 6 });
+  const mock = createMockFirestore({ 'art-recover': article });
+  const store = createAdminReviewApplyStore(mock.db);
+  const sync = createSyncHarness();
+  const manifest = [{ articleId: 'art-recover', rating: 8 }];
+
+  // 1) Earlier shadow run: article rating written, no film review created.
+  const shadow = await runReviewBackfillApply({
+    manifest,
+    store,
+    syncArticle: sync.syncArticle,
+    syncMode: 'shadow',
+    backupDir,
+    now: new Date('2026-06-01T00:00:00.000Z'),
+    log: () => {},
+  });
+  assert.equal(shadow.errors.length, 0);
+  assert.equal(shadow.updated, 1);
+  assert.equal(mock.updates.length, 1);
+  assert.equal(mock.docs.get('art-recover')!.data.reviewRating, 8);
+  assert.equal(sync.syncCalls.length, 1);
+  assert.equal(sync.syncCalls[0].mode, 'shadow');
+  assert.equal(sync.syncStore.ratings.size, 0);
+  assert.equal(sync.syncStore.links.size, 0);
+  assert.equal(sync.syncStore.writes.length, 0);
+
+  // 2) Apply run on the already-equal article: no article write, sync creates
+  // exactly one rating and one link.
+  const apply = await runReviewBackfillApply({
+    manifest,
+    store,
+    syncArticle: sync.syncArticle,
+    syncMode: 'apply',
+    backupDir,
+    now: new Date('2026-06-01T01:00:00.000Z'),
+    log: () => {},
+  });
+  assert.equal(apply.errors.length, 0);
+  assert.equal(apply.updated, 0);
+  assert.equal(apply.skipped, 1);
+  assert.equal(apply.results[0].reason, 'already-equal');
+  assert.equal(apply.backupPath, null, 'already-equal article is not backed up');
+  assert.equal(mock.updates.length, 1, 'no new article write');
+  assert.equal(sync.syncCalls.length, 2);
+  assert.equal(sync.syncCalls[1].mode, 'apply');
+  assert.equal(sync.syncStore.ratings.size, 1);
+  assert.equal(sync.syncStore.links.size, 1);
+  const rating = sync.syncStore.ratings.get('critic_film-1__user-1');
+  assert.ok(rating);
+  assert.equal(rating!.score, 8);
+  const link = sync.syncStore.links.get('art-recover');
+  assert.ok(link);
+  assert.equal(link!.ratingId, 'critic_film-1__user-1');
+  const writesAfterApply = sync.syncStore.writes.length;
+  assert.ok(writesAfterApply > 0);
+
+  // 3) Second apply run: sync is idempotent, zero writes anywhere.
+  const secondApply = await runReviewBackfillApply({
+    manifest,
+    store,
+    syncArticle: sync.syncArticle,
+    syncMode: 'apply',
+    backupDir,
+    now: new Date('2026-06-01T02:00:00.000Z'),
+    log: () => {},
+  });
+  assert.equal(secondApply.errors.length, 0);
+  assert.equal(secondApply.updated, 0);
+  assert.equal(secondApply.skipped, 1);
+  assert.equal(secondApply.results[0].reason, 'already-equal');
+  assert.equal(secondApply.results[0].sync?.changed, 0);
+  assert.equal(secondApply.backupPath, null);
+  assert.equal(mock.updates.length, 1);
+  assert.equal(sync.syncStore.writes.length, writesAfterApply);
+  assert.equal(sync.syncStore.ratings.size, 1);
+  assert.equal(sync.syncStore.links.size, 1);
+});
+
+test('already-equal sync errors are reported in the summary', async t => {
+  const backupDir = await makeTempBackupDir(t);
+  const mock = createMockFirestore({
+    'art-equal': makeArticle({ id: 'art-equal', reviewRating: 8 }),
+  });
+  const store = createAdminReviewApplyStore(mock.db);
+  const syncArticle: ReviewBackfillSyncArticle = async () => {
+    throw new Error('sync boom');
+  };
+
+  const summary = await runReviewBackfillApply({
+    manifest: [{ articleId: 'art-equal', rating: 8 }],
+    store,
+    syncArticle,
+    syncMode: 'apply',
+    backupDir,
+    now: new Date('2026-06-01T00:00:00.000Z'),
+    log: () => {},
+  });
+
+  assert.equal(summary.updated, 0);
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.results[0].reason, 'already-equal');
+  assert.equal(summary.results[0].sync, null);
+  assert.equal(summary.results[0].error, 'sync failed: sync boom');
+  assert.deepEqual(summary.errors, ['art-equal sync: sync boom']);
+  assert.equal(mock.updates.length, 0);
+  assert.equal(summary.backupPath, null);
 });
 
 test('canary mode (--only): only the selected manifest article is read, updated, backed up and synced', async t => {

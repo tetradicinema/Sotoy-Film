@@ -1270,8 +1270,16 @@ export const runReviewBackfillApply = async (
     updateTime: unknown;
   }
 
+  interface SyncCandidate {
+    index: number;
+    entry: ReviewBackfillManifestEntry;
+    before: Record<string, any>;
+    after: Record<string, any>;
+  }
+
   const resultByIndex = new Map<number, ReviewBackfillArticleResult>();
   const planned: PlannedWrite[] = [];
+  const syncOnly: SyncCandidate[] = [];
 
   for (let index = 0; index < selected.length; index++) {
     const entry = selected[index];
@@ -1301,6 +1309,16 @@ export const runReviewBackfillApply = async (
         status: 'skipped',
         reason: 'already-equal',
       });
+      // Live article already has the manifest rating: no article write and no
+      // backup entry, but still run the shared sync planner for it (e.g. an
+      // earlier shadow run wrote the article without creating the film review).
+      const current = { ...snapshot.data };
+      syncOnly.push({
+        index,
+        entry,
+        before: current,
+        after: { ...current },
+      });
       continue;
     }
     if (snapshot.updateTime == null) {
@@ -1324,6 +1342,32 @@ export const runReviewBackfillApply = async (
 
   const errors: string[] = [];
   let backupPath: string | null = null;
+
+  const executeSync = async (
+    candidate: SyncCandidate
+  ): Promise<{ syncResult: ArticleSyncResult | null; syncError?: string }> => {
+    let syncResult: ArticleSyncResult | null = null;
+    let syncError: string | undefined;
+    try {
+      syncResult = await options.syncArticle({
+        articleId: candidate.entry.articleId,
+        before: candidate.before,
+        after: candidate.after,
+        mode: syncMode,
+        trigger: 'article-write',
+        now,
+      });
+    } catch (err: any) {
+      syncError = err?.message || String(err);
+      errors.push(`${candidate.entry.articleId} sync: ${syncError}`);
+    }
+    if (syncResult) {
+      for (const line of formatSyncPlanLines(syncResult, syncMode)) log(line);
+    } else if (syncError) {
+      log(`Sync failed for ${candidate.entry.articleId}: ${syncError}`);
+    }
+    return { syncResult, ...(syncError ? { syncError } : {}) };
+  };
 
   if (planned.length > 0) {
     const timestamp = now.toISOString().replace(/[:.]/g, '-');
@@ -1384,36 +1428,30 @@ export const runReviewBackfillApply = async (
 
     log(`Updated ${entry.articleId}: reviewRating=${entry.rating} (mask: reviewRating)`);
 
-    let syncResult: ArticleSyncResult | null = null;
-    let syncError: string | undefined;
-    try {
-      syncResult = await options.syncArticle({
-        articleId: entry.articleId,
-        before: item.before,
-        after: item.after,
-        mode: syncMode,
-        trigger: 'article-write',
-        now,
-      });
-    } catch (err: any) {
-      syncError = err?.message || String(err);
-      errors.push(`${entry.articleId} sync: ${syncError}`);
-    }
-
+    const outcome = await executeSync({
+      index: item.index,
+      entry,
+      before: item.before,
+      after: item.after,
+    });
     const result: ReviewBackfillArticleResult = {
       articleId: entry.articleId,
       rating: entry.rating,
       status: 'updated',
-      sync: syncResult,
-      ...(syncError ? { error: `sync failed: ${syncError}` } : {}),
+      sync: outcome.syncResult,
+      ...(outcome.syncError ? { error: `sync failed: ${outcome.syncError}` } : {}),
     };
     resultByIndex.set(item.index, result);
+  }
 
-    if (syncResult) {
-      for (const line of formatSyncPlanLines(syncResult, syncMode)) log(line);
-    } else if (syncError) {
-      log(`Sync failed for ${entry.articleId}: ${syncError}`);
-    }
+  for (const item of syncOnly) {
+    const outcome = await executeSync(item);
+    const existing = resultByIndex.get(item.index)!;
+    resultByIndex.set(item.index, {
+      ...existing,
+      sync: outcome.syncResult,
+      ...(outcome.syncError ? { error: `sync failed: ${outcome.syncError}` } : {}),
+    });
   }
 
   const results = selected.map((_, index) => resultByIndex.get(index)!);
