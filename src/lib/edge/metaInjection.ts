@@ -1560,6 +1560,7 @@ const ARTICLE_PREFETCH_NUMBER_FIELDS = [
   'likes',
   'commentsCount',
   'skorSotoy',
+  'reviewRating',
 ];
 
 const FILM_PREFETCH_STRING_FIELDS = [
@@ -1665,6 +1666,16 @@ function sanitizeCrewDetails(value: unknown): Record<string, any>[] | undefined 
   return list;
 }
 
+function sanitizeReviewedProduct(value: unknown): Record<string, any> | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const name = firstString(value.name);
+  if (!name) return undefined;
+  const product: Record<string, any> = { name };
+  const brand = firstString(value.brand);
+  if (brand) product.brand = brand;
+  return product;
+}
+
 function sanitizeWhereToWatch(value: unknown): Record<string, any>[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const allowedTypes = new Set(['stream', 'cinema', 'rent']);
@@ -1709,6 +1720,14 @@ function sanitizeArticlePrefetchData(data: Record<string, any>): Record<string, 
   if (relatedFilmIds) safe.relatedFilmIds = relatedFilmIds;
   const author = sanitizeAuthor(data.author);
   if (author) safe.author = author;
+  const reviewedProduct = sanitizeReviewedProduct(data.reviewedProduct);
+  if (reviewedProduct) safe.reviewedProduct = reviewedProduct;
+  // The resolved related film carries the public fields needed by the client
+  // Review JSON-LD and film info box without depending on the global films list.
+  if (isPlainObject(data.relatedFilm)) {
+    const relatedFilm = sanitizeFilmPrefetchData(data.relatedFilm);
+    if (Object.keys(relatedFilm).length > 0) safe.relatedFilm = relatedFilm;
+  }
 
   return safe;
 }
@@ -1843,6 +1862,36 @@ function fitPrefetchData(
     if (criticVotes !== undefined) minimal.criticVotes = criticVotes;
     const type = firstString(data.type);
     if (type !== undefined) minimal.type = type;
+    if (kind === 'article') {
+      // Review hydration must survive the size fallback too: keep the fields
+      // the Review builder reads (category/status/date/author) plus the review
+      // values themselves and the resolved film.
+      for (const key of [
+        'category',
+        'subCategory',
+        'status',
+        'publishedAt',
+        'publishedAtTimestamp',
+        'scheduledAt',
+        'updatedAt',
+        'authorId',
+      ]) {
+        const value = firstString(data[key]);
+        if (value !== undefined) minimal[key] = value.slice(0, 500);
+      }
+      const author = sanitizeAuthor(data.author);
+      if (author) minimal.author = author;
+      const relatedFilmId = firstString(data.relatedFilmId);
+      if (relatedFilmId !== undefined) minimal.relatedFilmId = relatedFilmId;
+      const reviewRating = firstNumber(data.reviewRating);
+      if (reviewRating !== undefined) minimal.reviewRating = reviewRating;
+      const reviewedProduct = sanitizeReviewedProduct(data.reviewedProduct);
+      if (reviewedProduct) minimal.reviewedProduct = reviewedProduct;
+      if (isPlainObject(data.relatedFilm)) {
+        const relatedFilm = sanitizeFilmPrefetchData(data.relatedFilm);
+        if (Object.keys(relatedFilm).length > 0) minimal.relatedFilm = relatedFilm;
+      }
+    }
     return { data: minimal, json: buildPrefetchJson(kind, slug, minimal) };
   }
 
@@ -1944,6 +1993,7 @@ const SEO_LIST_ARTICLE_STRING_FIELDS = [
   'seoTitle',
   'metaDescription',
   'ogImage',
+  'relatedFilmId',
 ];
 
 const SEO_LIST_ARTICLE_NUMBER_FIELDS = [
@@ -1951,6 +2001,7 @@ const SEO_LIST_ARTICLE_NUMBER_FIELDS = [
   'likes',
   'commentsCount',
   'skorSotoy',
+  'reviewRating',
   'coverImageWidth',
   'coverImageHeight',
 ];
@@ -2009,6 +2060,8 @@ function sanitizeSeoListArticle(data: Record<string, any>): Record<string, any> 
 
   const author = sanitizeAuthor(data.author);
   if (author) safe.author = author;
+  const reviewedProduct = sanitizeReviewedProduct(data.reviewedProduct);
+  if (reviewedProduct) safe.reviewedProduct = reviewedProduct;
 
   return safe;
 }

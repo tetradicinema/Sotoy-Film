@@ -32,7 +32,13 @@ import {
 import { useApp } from '../../context/AppContext';
 import { Article, FilmItem } from '../../types';
 import { isArticleUnpublished } from '../../utils/articleHelpers';
-import { fetchArticleBySlugRest, mapArticleData, readSeoPrefetch } from '../../utils/seoPrefetch';
+import {
+  fetchArticleBySlugRest,
+  mapArticleData,
+  mapArticleRelatedFilm,
+  mergeArticleWithPrefetch,
+  readSeoPrefetch,
+} from '../../utils/seoPrefetch';
 import { useDynamicArticleAuthor } from '../../hooks/useDynamicArticleAuthor';
 import { SEOHead } from '../SEO/SEOHead';
 import { createArticleSchemaFromArticle, generateBreadcrumbSchema } from '../../utils/schemaHelpers';
@@ -91,16 +97,28 @@ export const ArticleDetailPage: React.FC = () => {
 
   const { slug } = useParams<{ slug?: string }>();
 
-  const rawArticle = (slug ? articles.find(a => (a.slug && a.slug === slug) || a.id === slug || slugify(a.title) === slug) : null)
-    || (selectedArticleId ? articles.find(a => a.id === selectedArticleId) : null)
-    || (!slug && !selectedArticleId ? articles[0] : undefined);
+  // A slug route must only resolve an article matching that slug/id. Never fall
+  // back to a previously selected article, or navigating to another article
+  // would keep rendering the old one while the new route is loading.
+  const rawArticle = slug
+    ? articles.find(a => (a.slug && a.slug === slug) || a.id === slug || slugify(a.title) === slug)
+    : (selectedArticleId ? articles.find(a => a.id === selectedArticleId) : articles[0]);
 
   // Bot-prerendered payload: renders synchronously without any network stream.
-  const prefetchedArticle = useMemo(() => {
-    if (rawArticle || !slug) return null;
-    const data = readSeoPrefetch('article', slug);
-    return data ? mapArticleData(data, slug) : null;
-  }, [rawArticle, slug]);
+  // It is still read when a context/list article exists so review fields and
+  // the resolved related film can fill gaps in the light list projection.
+  const prefetchedRaw = useMemo(() => {
+    if (!slug) return null;
+    return readSeoPrefetch('article', slug);
+  }, [slug]);
+  const prefetchedArticle = useMemo(
+    () => (prefetchedRaw && slug ? mapArticleData(prefetchedRaw, slug) : null),
+    [prefetchedRaw, slug]
+  );
+  const prefetchedRelatedFilm = useMemo(
+    () => (prefetchedRaw ? mapArticleRelatedFilm(prefetchedRaw) : null),
+    [prefetchedRaw]
+  );
 
   const [restArticle, setRestArticle] = useState<Article | null>(null);
   const [restAttemptedSlug, setRestAttemptedSlug] = useState<string | null>(null);
@@ -108,17 +126,43 @@ export const ArticleDetailPage: React.FC = () => {
   const restAttemptedSlugRef = useRef<string | null>(null);
   const restRequestIdRef = useRef(0);
 
+  // Clear request-scoped REST state when the route slug changes so a previous
+  // article can never leak into the next article's render.
+  useEffect(() => {
+    restAttemptedSlugRef.current = null;
+    restRequestIdRef.current += 1;
+    setRestArticle(null);
+    setRestAttemptedSlug(null);
+    setIsRestFetching(false);
+  }, [slug]);
+
   const restKey = slug || rawArticle?.slug || rawArticle?.id;
   const restArticleForSlug = restArticle && (restArticle.slug === restKey || restArticle.id === restKey)
     ? restArticle
     : null;
   // List items loaded through the REST fallback carry no body; use the full
-  // document fetched by slug once it arrives.
+  // document fetched by slug once it arrives. A prefetched body fills the gap
+  // immediately, while prefetched review fields always survive the merge.
   const rawHasBody = !!rawArticle && !!(rawArticle.content || rawArticle.contentJson);
+  const prefetchedHasBody =
+    !!prefetchedArticle && !!(prefetchedArticle.content || prefetchedArticle.contentJson);
+  const rawArticleResolved = useMemo(
+    () => mergeArticleWithPrefetch(rawArticle, prefetchedArticle),
+    [rawArticle, prefetchedArticle]
+  );
+  const restArticleResolved = useMemo(
+    () => mergeArticleWithPrefetch(restArticleForSlug, prefetchedArticle),
+    [restArticleForSlug, prefetchedArticle]
+  );
   const bodyKey = slug || rawArticle?.slug || rawArticle?.id || '';
   const needsFullBody = !!rawArticle && !rawHasBody && !!bodyKey;
   const resolvedArticle =
-    (rawHasBody ? rawArticle : null) || restArticleForSlug || rawArticle || prefetchedArticle;
+    (rawHasBody && rawArticleResolved) ||
+    restArticleResolved ||
+    rawArticleResolved ||
+    prefetchedArticle;
+  const resolvedHasBody =
+    !!resolvedArticle && !!(resolvedArticle.content || resolvedArticle.contentJson);
 
   const unpublished = resolvedArticle ? isArticleUnpublished(resolvedArticle) : false;
   const isOwner = currentUser?.id && (resolvedArticle?.author?.id === currentUser.id || resolvedArticle?.authorId === currentUser.id);
@@ -179,15 +223,18 @@ export const ArticleDetailPage: React.FC = () => {
 
   const discussedFilms = useMemo(() => {
     if (!article) return [] as FilmItem[];
+    const findFilm = (id: string): FilmItem | null =>
+      films.find(f => f.id === id) ||
+      (prefetchedRelatedFilm && prefetchedRelatedFilm.id === id ? prefetchedRelatedFilm : null);
     const list: FilmItem[] = [];
     if (article.relatedFilmIds && Array.isArray(article.relatedFilmIds)) {
       article.relatedFilmIds.forEach(id => {
-        const found = films.find(f => f.id === id);
+        const found = findFilm(id);
         if (found && !list.some(item => item.id === found.id)) list.push(found);
       });
     }
     if (article.relatedFilmId) {
-      const found = films.find(f => f.id === article.relatedFilmId);
+      const found = findFilm(article.relatedFilmId);
       if (found && !list.some(item => item.id === found.id)) list.push(found);
     }
     if (list.length === 0) {
@@ -199,7 +246,7 @@ export const ArticleDetailPage: React.FC = () => {
       if (fallback) list.push(fallback);
     }
     return list;
-  }, [article, films]);
+  }, [article, films, prefetchedRelatedFilm]);
 
   const [activeDiscussedFilmIndex, setActiveDiscussedFilmIndex] = useState(0);
   const discussedFilm = discussedFilms[activeDiscussedFilmIndex] || discussedFilms[0] || null;
@@ -211,7 +258,13 @@ export const ArticleDetailPage: React.FC = () => {
   useEffect(() => {
     const lookupKey = slug || rawArticle?.slug || rawArticle?.id || '';
     const bodyMissing = !!rawArticle && !(rawArticle.content || rawArticle.contentJson);
-    if (!lookupKey || (rawArticle && !bodyMissing) || (!rawArticle && prefetchedArticle) || isLoadingArticles) return;
+    if (
+      !lookupKey ||
+      (rawArticle && !bodyMissing) ||
+      (prefetchedArticle && prefetchedHasBody) ||
+      (!rawArticle && prefetchedArticle) ||
+      isLoadingArticles
+    ) return;
     if (restAttemptedSlugRef.current === lookupKey) return;
 
     restAttemptedSlugRef.current = lookupKey;
@@ -243,7 +296,11 @@ export const ArticleDetailPage: React.FC = () => {
     !!slug &&
     restAttemptedSlug !== slug;
 
-  const bodyPending = needsFullBody && !restArticleForSlug && (isRestFetching || restAttemptedSlug !== bodyKey);
+  const bodyPending =
+    needsFullBody &&
+    !resolvedHasBody &&
+    !restArticleForSlug &&
+    (isRestFetching || restAttemptedSlug !== bodyKey);
 
   if ((!article && (isLoadingArticles || isRestFetching || shouldFetchRest)) || bodyPending) {
     return <ArticleDetailSkeleton />;
@@ -351,8 +408,12 @@ export const ArticleDetailPage: React.FC = () => {
   // rendered visibly below the title so marked-up ratings stay transparent.
   const relatedFilmId =
     typeof article.relatedFilmId === 'string' ? article.relatedFilmId.trim() : '';
+  const embeddedRelatedFilm =
+    prefetchedRelatedFilm && relatedFilmId && prefetchedRelatedFilm.id === relatedFilmId
+      ? prefetchedRelatedFilm
+      : null;
   const relatedFilm = relatedFilmId
-    ? films.find(film => film.id === relatedFilmId) ?? null
+    ? embeddedRelatedFilm ?? films.find(film => film.id === relatedFilmId) ?? null
     : null;
   const embeddedReviewAuthorName = normalizeReviewAuthorName(article.author?.name);
   const dynamicReviewAuthorName = !author.loading

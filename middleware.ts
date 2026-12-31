@@ -1426,6 +1426,7 @@ export default async function middleware(request: Request): Promise<Response> {
     let articleReviewSchema: ReviewJsonLdOutput | null = null;
     let articleReviewScoreLabel: string | null = null;
     let articleFilmInfoBox: ReturnType<typeof buildReviewFilmInfoBox> = null;
+    let resolvedRelatedFilm: Record<string, any> | null = null;
     if (
       collection === 'articles' &&
       getArticleReviewKind(data.subCategory) === 'film'
@@ -1443,6 +1444,7 @@ export default async function middleware(request: Request): Promise<Response> {
         const resolvedFilm = filmDoc
           ? { ...filmDoc, id: filmDoc.id || relatedFilmId }
           : null;
+        resolvedRelatedFilm = resolvedFilm;
         if (resolvedFilm) {
           articleFilmInfoBox = buildReviewFilmInfoBox(data as any, resolvedFilm);
         }
@@ -1599,10 +1601,18 @@ export default async function middleware(request: Request): Promise<Response> {
     // Keep the crawler-visible block above, and also embed the same entity as
     // JSON so JS-rendering crawlers can mount the real detail page even when
     // Firestore Listen streams fail. The payload slug always matches the URL.
+    const prefetchPayload: Record<string, any> = { ...data, slug };
+    if (collection === 'articles') {
+      if (resolvedRelatedFilm) {
+        prefetchPayload.relatedFilm = resolvedRelatedFilm;
+      } else {
+        delete prefetchPayload.relatedFilm;
+      }
+    }
     const modifiedHtml = injectPrefetchData(
       withRootContent,
       collection === 'films' ? 'film' : 'article',
-      { ...data, slug }
+      prefetchPayload
     );
 
     stopDeadline();

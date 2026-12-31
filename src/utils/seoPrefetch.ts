@@ -19,6 +19,7 @@ import type {
 } from '../types';
 import { DEFAULT_AVATAR } from '../data/mockData';
 import { normalizeArticleCategory } from './articleCategory';
+import { isValidReviewRating } from './articleReview';
 import { normalizeFilmType } from './filmType';
 import {
   FIRESTORE_API_KEY,
@@ -325,6 +326,107 @@ export function mapArticleData(raw: Record<string, any>, fallbackSlug: string): 
   if (seoKeywords) article.seoKeywords = seoKeywords;
 
   return article;
+}
+
+/**
+ * Maps the resolved related film embedded in an article prefetch payload.
+ * Returns null unless the embedded film id matches the article's
+ * relatedFilmId, so a payload can never attach the wrong film.
+ */
+export function mapArticleRelatedFilm(raw: Record<string, any>): FilmItem | null {
+  const relatedFilmId = asString(raw.relatedFilmId).trim();
+  if (!relatedFilmId) return null;
+  const filmRaw = asRecord(raw.relatedFilm);
+  if (Object.keys(filmRaw).length === 0) return null;
+  const filmId = asString(filmRaw.id).trim();
+  if (!filmId || filmId !== relatedFilmId) return null;
+  return mapFilmData(filmRaw, filmId);
+}
+
+function hasReviewedProductName(value: unknown): boolean {
+  const product = asRecord(value);
+  return asString(product.name).trim().length > 0;
+}
+
+/**
+ * Merges prefetched article data into a context/rest article without replacing
+ * fresher fields. Review fields, related film id, and a missing body fall back
+ * to the prefetched snapshot so hydration never drops the server Review while
+ * Firestore is loading or failing.
+ */
+export function mergeArticleWithPrefetch(
+  base: Article | null | undefined,
+  prefetched: Article | null | undefined
+): Article | null {
+  if (!base) return prefetched ?? null;
+  if (!prefetched || base === prefetched) return base;
+
+  let merged: Article = base;
+  const ensureCopy = (): Article => {
+    if (merged === base) merged = { ...base };
+    return merged;
+  };
+
+  if (!(base.content || base.contentJson) && (prefetched.content || prefetched.contentJson)) {
+    const target = ensureCopy();
+    if (prefetched.content) target.content = prefetched.content;
+    if (prefetched.contentJson) target.contentJson = prefetched.contentJson;
+    if (prefetched.contentFormat) target.contentFormat = prefetched.contentFormat;
+    if (!base.excerpt && prefetched.excerpt) target.excerpt = prefetched.excerpt;
+  }
+  if (!isValidReviewRating(base.reviewRating) && isValidReviewRating(prefetched.reviewRating)) {
+    ensureCopy().reviewRating = prefetched.reviewRating;
+  }
+  if (!hasReviewedProductName(base.reviewedProduct) && hasReviewedProductName(prefetched.reviewedProduct)) {
+    const product = prefetched.reviewedProduct!;
+    ensureCopy().reviewedProduct = {
+      name: product.name,
+      ...(product.brand ? { brand: product.brand } : {}),
+    };
+  }
+  if (!asString(base.relatedFilmId).trim() && asString(prefetched.relatedFilmId).trim()) {
+    ensureCopy().relatedFilmId = prefetched.relatedFilmId;
+  }
+  if (
+    (!Array.isArray(base.relatedFilmIds) || base.relatedFilmIds.length === 0) &&
+    Array.isArray(prefetched.relatedFilmIds) &&
+    prefetched.relatedFilmIds.length > 0
+  ) {
+    ensureCopy().relatedFilmIds = [...prefetched.relatedFilmIds];
+  }
+  // Missing classification/date/author fields would still make the shared
+  // Review builder drop the schema, so fill only when the fresh article lacks
+  // them (never overwrite values the context already provided).
+  if (!asString(base.subCategory).trim() && asString(prefetched.subCategory).trim()) {
+    ensureCopy().subCategory = prefetched.subCategory;
+  }
+  if (!asString(base.category).trim() && asString(prefetched.category).trim()) {
+    ensureCopy().category = prefetched.category;
+  }
+  if (!asString(base.status).trim() && asString(prefetched.status).trim()) {
+    ensureCopy().status = prefetched.status;
+  }
+  if (!asString(base.publishedAtTimestamp).trim() && asString(prefetched.publishedAtTimestamp).trim()) {
+    ensureCopy().publishedAtTimestamp = prefetched.publishedAtTimestamp;
+  }
+  if (!asString(base.publishedAt).trim() && asString(prefetched.publishedAt).trim()) {
+    ensureCopy().publishedAt = prefetched.publishedAt;
+  }
+  if (!asString(base.authorId).trim() && asString(prefetched.authorId).trim()) {
+    ensureCopy().authorId = prefetched.authorId;
+  }
+  if (!asString(base.author?.name).trim() && asString(prefetched.author?.name).trim()) {
+    const target = ensureCopy();
+    target.author = {
+      ...(target.author || prefetched.author),
+      id: target.author?.id || prefetched.author.id,
+      name: prefetched.author.name,
+      avatar: target.author?.avatar || prefetched.author.avatar,
+      role: target.author?.role || prefetched.author.role,
+    };
+  }
+
+  return merged;
 }
 
 function mapCastDetails(value: unknown): CastMember[] {

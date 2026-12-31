@@ -112,6 +112,9 @@ const META_FIELD_PATHS = [
   'type',
   'status',
   'scheduledAt',
+  'reviewRating',
+  'reviewedProduct',
+  'relatedFilmId',
 ];
 
 /**
@@ -224,6 +227,9 @@ export const LIST_ARTICLE_FIELD_PATHS = [
   'seoTitle',
   'metaDescription',
   'ogImage',
+  'reviewRating',
+  'reviewedProduct',
+  'relatedFilmId',
 ];
 
 const SEO_LIST_CACHE_TTL_MS = 60 * 1000; // 60 seconds

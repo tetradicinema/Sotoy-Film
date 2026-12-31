@@ -18,7 +18,9 @@ import {
 } from '../src/lib/edge/metaInjection.js';
 import {
   mapArticleData,
+  mapArticleRelatedFilm,
   mapFilmData,
+  mergeArticleWithPrefetch,
   readSeoLists,
   readSeoPrefetch,
 } from '../src/utils/seoPrefetch.js';
@@ -246,6 +248,26 @@ async function main(): Promise<void> {
     tags: ['Dune', 'Sci-Fi'],
     likes: 10,
     commentsCount: 2,
+    reviewRating: 8.5,
+    reviewedProduct: {
+      name: 'Kamera Uji',
+      brand: 'Sony',
+      secret: 'hidden-product-secret',
+    },
+    relatedFilmId: 'film-review-1',
+    relatedFilm: {
+      id: 'film-review-1',
+      slug: 'film-review-fixture',
+      title: 'Film Review Fixture',
+      type: 'movie',
+      year: 2026,
+      poster: '/film-review-poster.jpg',
+      genres: ['Sci-Fi'],
+      cast: ['Pemeran 1'],
+      whereToWatch: [{ platform: 'Netflix', type: 'stream' }],
+      email: 'private-related-film@example.com',
+      adminNotes: 'Internal related film note',
+    },
     authorId: 'author-1',
     author: {
       id: 'author-1',
@@ -311,9 +333,94 @@ async function main(): Promise<void> {
       'payload keeps the public author name',
       parsed?.data?.author?.name === 'Raka Pratama'
     );
+    check(
+      'payload keeps reviewRating, relatedFilmId and allowlisted reviewedProduct',
+      parsed?.data?.reviewRating === 8.5 &&
+        parsed?.data?.relatedFilmId === 'film-review-1' &&
+        parsed?.data?.reviewedProduct?.name === 'Kamera Uji' &&
+        parsed?.data?.reviewedProduct?.brand === 'Sony' &&
+        parsed?.data?.reviewedProduct?.secret === undefined
+    );
+    check(
+      'payload embeds the sanitized related film needed for review hydration',
+      parsed?.data?.relatedFilm?.id === 'film-review-1' &&
+        parsed?.data?.relatedFilm?.title === 'Film Review Fixture' &&
+        parsed?.data?.relatedFilm?.cast?.[0] === 'Pemeran 1' &&
+        parsed?.data?.relatedFilm?.whereToWatch?.[0]?.platform === 'Netflix'
+    );
+    check(
+      'embedded related film drops private fields',
+      !serialized.includes('private-related-film@example.com') &&
+        !serialized.includes('Internal related film note') &&
+        !serialized.includes('hidden-product-secret')
+    );
 
     const readBack = readSeoPrefetch('article', 'dune', makeDoc(serialized));
     check('injected payload is readable by readSeoPrefetch', readBack?.title === 'Dune: Part Two');
+
+    const prefetchedArticle = mapArticleData(parsed?.data || {}, 'dune');
+    const embeddedFilm = mapArticleRelatedFilm(parsed?.data || {});
+    check(
+      'client maps embedded related film when id matches relatedFilmId',
+      embeddedFilm?.id === 'film-review-1' &&
+        embeddedFilm.title === 'Film Review Fixture' &&
+        embeddedFilm.year === 2026
+    );
+    check(
+      'client rejects an embedded related film with a mismatched id',
+      mapArticleRelatedFilm({
+        relatedFilmId: 'film-review-1',
+        relatedFilm: { id: 'film-other', title: 'Wrong Film' },
+      }) === null
+    );
+
+    const staleListArticle = mapArticleData(
+      {
+        id: 'dune',
+        slug: 'dune',
+        title: 'Dune: Part Two',
+        excerpt: 'A sweeping epic.',
+        category: 'movies',
+        subCategory: 'reviews',
+        authorId: 'author-1',
+        author: { name: 'Raka Pratama' },
+      },
+      'dune'
+    );
+    const mergedArticle = mergeArticleWithPrefetch(staleListArticle, prefetchedArticle);
+    check(
+      'merging prefetched article restores body and review fields onto a stale list item',
+      mergedArticle?.content === nastyContent &&
+        mergedArticle?.reviewRating === 8.5 &&
+        mergedArticle?.reviewedProduct?.name === 'Kamera Uji' &&
+        mergedArticle?.relatedFilmId === 'film-review-1'
+    );
+    check(
+      'merging prefetched article does not mutate the stale context object',
+      staleListArticle.reviewRating === undefined &&
+        staleListArticle.relatedFilmId === undefined &&
+        staleListArticle.content === ''
+    );
+    check(
+      'merge without a prefetched article returns the context article unchanged',
+      mergeArticleWithPrefetch(staleListArticle, null) === staleListArticle
+    );
+    const freshReviewArticle = mapArticleData(
+      {
+        ...(parsed?.data || {}),
+        reviewRating: 9.1,
+        reviewedProduct: { name: 'Produk Baru', brand: 'Brand Baru' },
+        content: 'Fresh body',
+      },
+      'dune'
+    );
+    const mergedFresh = mergeArticleWithPrefetch(freshReviewArticle, prefetchedArticle);
+    check(
+      'merge keeps fresh review values from the context article',
+      mergedFresh?.reviewRating === 9.1 &&
+        mergedFresh?.reviewedProduct?.name === 'Produk Baru' &&
+        mergedFresh?.content === 'Fresh body'
+    );
   }
 
   // --- #seo-lists injector (edge) -----------------------------------------
@@ -349,6 +456,9 @@ async function main(): Promise<void> {
     commentsCount: 3,
     author: { name: 'Raka Pratama', avatar: '/raka.jpg', email: 'private-list-author@example.com' },
     authorId: 'author-1',
+    reviewRating: 8,
+    reviewedProduct: { name: 'Lensa Uji', brand: 'Canon', email: 'product-secret@example.com' },
+    relatedFilmId: 'film-review-1',
     content: 'SECRET ARTICLE BODY',
     contentJson: '{"type":"doc","content":[]}',
     comments: [{ text: 'SECRET ARTICLE COMMENT' }],
@@ -381,6 +491,15 @@ async function main(): Promise<void> {
       listsParsed?.articles?.[0]?.title === 'Dune Review' &&
       listsParsed?.articles?.[0]?.commentsCount === 3 &&
       listsParsed?.articles?.[0]?.author?.name === 'Raka Pratama'
+  );
+  check(
+    '#seo-lists keeps review fields and allowlisted reviewedProduct',
+    listsParsed?.articles?.[0]?.reviewRating === 8 &&
+      listsParsed?.articles?.[0]?.relatedFilmId === 'film-review-1' &&
+      listsParsed?.articles?.[0]?.reviewedProduct?.name === 'Lensa Uji' &&
+      listsParsed?.articles?.[0]?.reviewedProduct?.brand === 'Canon' &&
+      listsParsed?.articles?.[0]?.reviewedProduct?.email === undefined &&
+      !listsJson?.includes('product-secret@example.com')
   );
   check(
     '#seo-lists strips article bodies, JSON content, comments, emails, admin fields and tokens',
@@ -502,6 +621,41 @@ async function main(): Promise<void> {
     hugeParsed !== null &&
       typeof hugeParsed.data?.content === 'string' &&
       hugeParsed.data.content.length < hugeContent.length
+  );
+  check(
+    'trimmed oversized payload keeps review hydration fields and related film',
+    hugeParsed?.data?.reviewRating === 8.5 &&
+      hugeParsed?.data?.relatedFilmId === 'film-review-1' &&
+      hugeParsed?.data?.reviewedProduct?.name === 'Kamera Uji' &&
+      hugeParsed?.data?.relatedFilm?.id === 'film-review-1'
+  );
+
+  const minimalReviewHtml = injectPrefetchData(FALLBACK_HTML_TEMPLATE, 'article', {
+    ...articleData,
+    content: '',
+    contentJson: undefined,
+    contentFormat: 'markdown',
+    excerpt: 'y'.repeat(PREFETCH_MAX_LENGTH * 2),
+  });
+  const minimalReviewSerialized = extractPrefetchJson(minimalReviewHtml);
+  let minimalReviewParsed: any = null;
+  try {
+    minimalReviewParsed = minimalReviewSerialized ? JSON.parse(minimalReviewSerialized) : null;
+  } catch {
+    minimalReviewParsed = null;
+  }
+  check(
+    'minimal oversized article fallback stays under the cap',
+    !!minimalReviewSerialized && minimalReviewSerialized.length <= PREFETCH_MAX_LENGTH
+  );
+  check(
+    'minimal oversized article fallback preserves reviewRating, reviewedProduct and relatedFilm',
+    minimalReviewParsed?.data?.reviewRating === 8.5 &&
+      minimalReviewParsed?.data?.relatedFilmId === 'film-review-1' &&
+      minimalReviewParsed?.data?.reviewedProduct?.name === 'Kamera Uji' &&
+      minimalReviewParsed?.data?.reviewedProduct?.brand === 'Sony' &&
+      minimalReviewParsed?.data?.relatedFilm?.id === 'film-review-1' &&
+      minimalReviewParsed?.data?.relatedFilm?.title === 'Film Review Fixture'
   );
 
   const oversizedFilmHtml = injectPrefetchData(FALLBACK_HTML_TEMPLATE, 'film', {
