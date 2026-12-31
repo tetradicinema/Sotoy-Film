@@ -283,6 +283,14 @@ const run = async () => {
           'https://www.sotoyfilm.my.id/film/film-review-fixture'
     );
     check(
+      'Review JSON-LD director matches film from hydration',
+      ui.reviewSchema?.itemReviewed?.director?.name === 'Sutradara Fixture'
+    );
+    check(
+      'Review JSON-LD dateCreated matches film release date from hydration',
+      ui.reviewSchema?.itemReviewed?.dateCreated === '2026-07-12'
+    );
+    check(
       'Skor Sotoy badge remains after hydration from prefetch only',
       ui.badgeHtml.includes('id="article-review-score"') &&
         ui.badgeHtml.includes('Skor Sotoy') &&

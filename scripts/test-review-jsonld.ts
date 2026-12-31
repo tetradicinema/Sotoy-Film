@@ -72,6 +72,69 @@ const movieFilm = {
   poster: '/film-uji.jpg',
 };
 
+const movieFilmWithDirectorString = {
+  id: 'film-2',
+  title: 'Film Dengan Sutradara',
+  slug: 'film-dengan-sutradara',
+  type: 'movie',
+  poster: '/film-dengan-sutradara.jpg',
+  director: 'Sutradara Uji',
+};
+
+const movieFilmWithDirectorArray = {
+  id: 'film-3',
+  title: 'Film Berbagai Sutradara',
+  slug: 'film-berbagai-sutradara',
+  type: 'movie',
+  poster: '/film-berbagai-sutradara.jpg',
+  director: ['Sutradara Satu', 'Sutradara Dua'],
+};
+
+const movieFilmWithCommaDirector = {
+  id: 'film-4',
+  title: 'Film Komposer Sutradara',
+  slug: 'film-komposer-sutradara',
+  type: 'movie',
+  poster: '/film-komposer-sutradara.jpg',
+  director: 'Sutradara Satu, Sutradara Dua',
+};
+
+const movieFilmWithReleaseDate = {
+  id: 'film-5',
+  title: 'Film Dengan Tanggal',
+  slug: 'film-dengan-tanggal',
+  type: 'movie',
+  poster: '/film-dengan-tanggal.jpg',
+  director: 'Sutradara Uji',
+  releaseDate: '2024-07-12',
+};
+
+const movieFilmNoDirectorNoDate = {
+  id: 'film-6',
+  title: 'Film Tanpa Sutradara Tanggal',
+  slug: 'film-tanpa-sutradara-tanggal',
+  type: 'movie',
+  poster: '/film-tanpa-sutradara-tanggal.jpg',
+};
+
+const tvSeriesFilm = {
+  id: 'film-7',
+  title: 'Serial Uji',
+  slug: 'serial-uji',
+  type: 'series',
+  poster: '/serial-uji.jpg',
+};
+
+const tvSeriesFilmWithDirectorAndDate = {
+  id: 'film-8',
+  title: 'Serial Dengan Sutradara',
+  slug: 'serial-dengan-sutradara',
+  type: 'series',
+  poster: '/serial-dengan-sutradara.jpg',
+  director: 'Sutradara Serial',
+  releaseDate: '2023-01-15',
+};
+
 const runTests = () => {
   console.log('Running Review JSON-LD Tests...\n');
 
@@ -141,6 +204,186 @@ const runTests = () => {
         oldSchema?.datePublished,
         '2020-01-02T03:04:05.000Z',
         'movie: datePublished tracks the article date, never current time'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movie review with director (string) → director emitted, dateCreated omitted
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-2' }),
+      film: movieFilmWithDirectorString,
+    });
+    assert(Boolean(schema), 'movie: schema built with director string');
+    if (schema) {
+      assertEquals(
+        schema.itemReviewed.director,
+        { '@type': 'Person', name: 'Sutradara Uji' },
+        'movie: director appears as Person when film.director is a string'
+      );
+      // film has no releaseDate → dateCreated should be omitted
+      assert(
+        !('dateCreated' in (schema.itemReviewed as any)),
+        'movie: dateCreated omitted when film.releaseDate is missing'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movie review with director (array) → director emitted as array, dateCreated omitted
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-3' }),
+      film: movieFilmWithDirectorArray,
+    });
+    assert(Boolean(schema), 'movie: schema built with director array');
+    if (schema) {
+      assertEquals(
+        schema.itemReviewed.director,
+        [
+          { '@type': 'Person', name: 'Sutradara Satu' },
+          { '@type': 'Person', name: 'Sutradara Dua' },
+        ],
+        'movie: director appears as array of Person when film.director is an array'
+      );
+      // film has no releaseDate → dateCreated should be omitted
+      assert(
+        !('dateCreated' in (schema.itemReviewed as any)),
+        'movie: dateCreated omitted when film.releaseDate is missing'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movie review with comma-separated director string (split into Persons)
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-4' }),
+      film: movieFilmWithCommaDirector,
+    });
+    assert(Boolean(schema), 'movie: schema built with comma-separated director');
+    if (schema) {
+      assertEquals(
+        schema.itemReviewed.director,
+        [
+          { '@type': 'Person', name: 'Sutradara Satu' },
+          { '@type': 'Person', name: 'Sutradara Dua' },
+        ],
+        'movie: comma-separated director string split into several Persons'
+      );
+      // film has no releaseDate → dateCreated should be omitted
+      assert(
+        !('dateCreated' in (schema.itemReviewed as any)),
+        'movie: dateCreated omitted when film.releaseDate is missing'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movie review with director and releaseDate → both emitted
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-5' }),
+      film: movieFilmWithReleaseDate,
+    });
+    assert(Boolean(schema), 'movie: schema built with director and releaseDate');
+    if (schema) {
+      assertEquals(
+        schema.itemReviewed.director,
+        { '@type': 'Person', name: 'Sutradara Uji' },
+        'movie: director appears as Person when film.director is a string'
+      );
+      assertEquals(
+        schema.itemReviewed.dateCreated,
+        '2024-07-12',
+        'movie: dateCreated emitted as ISO YYYY-MM-DD when film.releaseDate exists'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movie review with no director and no releaseDate → fields omitted
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-6' }),
+      film: movieFilmNoDirectorNoDate,
+    });
+    assert(Boolean(schema), 'movie: schema built without director/date');
+    if (schema) {
+      assert(
+        !('director' in (schema.itemReviewed as any)),
+        'movie: director omitted when film.director is missing'
+      );
+      assert(
+        !('dateCreated' in (schema.itemReviewed as any)),
+        'movie: dateCreated omitted when film.releaseDate is missing'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // TVSeries review with director and releaseDate
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({
+        subCategory: 'reviews',
+        category: 'series',
+        title: 'Review Serial Dengan Sutradara',
+        slug: 'review-serial-dengan-sutradara',
+        relatedFilmId: 'film-8',
+      }),
+      film: tvSeriesFilmWithDirectorAndDate,
+    });
+    assert(Boolean(schema), 'series: schema built with director and date');
+    if (schema) {
+      assertEquals(
+        (schema.itemReviewed as any)['@type'],
+        'TVSeries',
+        'series: itemReviewed TVSeries'
+      );
+      assertEquals(
+        (schema.itemReviewed as any).director,
+        { '@type': 'Person', name: 'Sutradara Serial' },
+        'series: director appears as Person when film.director is a string'
+      );
+      assertEquals(
+        (schema.itemReviewed as any).dateCreated,
+        '2023-01-15',
+        'series: dateCreated emitted as ISO YYYY-MM-DD'
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // TVSeries review without director/date → fields omitted
+  // -------------------------------------------------------------------------
+  {
+    const schema = buildReviewJsonLd({
+      article: makeArticle({
+        subCategory: 'reviews',
+        category: 'series',
+        title: 'Review Serial Uji',
+        slug: 'review-serial-uji',
+        relatedFilmId: 'film-7',
+      }),
+      film: tvSeriesFilm,
+    });
+    assert(Boolean(schema), 'series: schema built without director/date');
+    if (schema) {
+      assert(
+        !('director' in (schema.itemReviewed as any)),
+        'series: director omitted when film.director is missing'
+      );
+      assert(
+        !('dateCreated' in (schema.itemReviewed as any)),
+        'series: dateCreated omitted when film.releaseDate is missing'
       );
     }
   }
@@ -226,6 +469,15 @@ const runTests = () => {
       withoutBrand?.itemReviewed,
       { '@type': 'Product', name: 'Lensa Uji' },
       'product: brand omitted when absent'
+    );
+    // Ensure director and dateCreated are absent from Product (gear) itemReviewed
+    assert(
+      !('director' in (withoutBrand?.itemReviewed as any)),
+      'product: director omitted from gear itemReviewed'
+    );
+    assert(
+      !('dateCreated' in (withoutBrand?.itemReviewed as any)),
+      'product: dateCreated omitted from gear itemReviewed'
     );
   }
 

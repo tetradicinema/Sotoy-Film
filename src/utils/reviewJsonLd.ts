@@ -29,6 +29,10 @@ export interface ReviewJsonLdFilm {
   type?: string | null;
   poster?: string | null;
   backdrop?: string | null;
+  /** Director name (first director from the film's director field). */
+  director?: string | null;
+  /** Film release date as ISO date (YYYY-MM-DD). */
+  releaseDate?: string | null;
 }
 
 export interface ReviewJsonLdInput {
@@ -56,6 +60,10 @@ export interface ReviewJsonLdOutput {
         name: string;
         image?: string;
         url?: string;
+        director?:
+          | { '@type': 'Person'; name: string }
+          | { '@type': 'Person'; name: string }[];
+        dateCreated?: string;
       }
     | {
         '@type': 'Product';
@@ -172,6 +180,50 @@ export const buildReviewJsonLd = (
         (value): value is string => typeof value === 'string' && value.trim().length > 0
       ) || '';
     const image = imageCandidate ? resolveAbsoluteUrl(imageCandidate.trim()) : '';
+
+    // Director: first director from the film's director field.
+    // If several directors exist as an array, emit an array of Person objects.
+    // If a comma-separated string (e.g. "A, B"), split into several Persons.
+    const rawDirector = film?.director;
+    let directorOutput:
+      | { '@type': 'Person'; name: string }
+      | { '@type': 'Person'; name: string }[]
+      | undefined;
+    if (Array.isArray(rawDirector) && rawDirector.length > 0) {
+      directorOutput = rawDirector
+        .map((d: unknown) => {
+          if (typeof d === 'string' && d.trim()) {
+            return { '@type': 'Person', name: d.trim() };
+          }
+          return undefined;
+        })
+        .filter(Boolean) as { '@type': 'Person'; name: string }[];
+    } else if (typeof rawDirector === 'string') {
+      const trimmed = rawDirector.trim();
+      if (!trimmed) {
+        // blank string → omit
+      } else if (trimmed.includes(',')) {
+        // comma-separated: split into several Persons
+        directorOutput = trimmed
+          .split(',')
+          .map((part: string) => {
+            const name = part.trim();
+            if (name) return { '@type': 'Person', name };
+          })
+          .filter(Boolean) as { '@type': 'Person'; name: string }[];
+      } else {
+        // single name → single Person
+        directorOutput = { '@type': 'Person', name: trimmed };
+      }
+    }
+
+    // dateCreated = the film's release date as an ISO date (YYYY-MM-DD).
+    const rawReleaseDate = film?.releaseDate;
+    const dateCreated =
+      typeof rawReleaseDate === 'string' && rawReleaseDate.trim()
+        ? rawReleaseDate.trim()
+        : undefined;
+
     itemReviewed = {
       '@type': isSeries ? 'TVSeries' : 'Movie',
       name: filmTitle,
@@ -179,6 +231,8 @@ export const buildReviewJsonLd = (
       ...(filmSlug
         ? { url: `${DEFAULT_BASE_URL}/film/${encodeURIComponent(filmSlug)}` }
         : {}),
+      ...(directorOutput !== undefined ? { director: directorOutput } : {}),
+      ...(dateCreated !== undefined ? { dateCreated } : {}),
     };
   }
 

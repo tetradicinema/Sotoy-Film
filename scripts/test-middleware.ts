@@ -2414,6 +2414,14 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
           'https://www.sotoyfilm.my.id/film/film-review-fixture'
     );
     check(
+      'bot review article Review itemReviewed has director name from film',
+      reviewNode?.itemReviewed?.director?.name === 'Sutradara Fixture'
+    );
+    check(
+      'bot review article Review itemReviewed has dateCreated from film release date',
+      reviewNode?.itemReviewed?.dateCreated === '2026-07-12'
+    );
+    check(
       'bot review article Review uses live author, article score and canonical URL',
       reviewNode?.author?.name === 'Raka Pratama' &&
         reviewNode?.author?.url === 'https://www.sotoyfilm.my.id/user/author-1' &&
