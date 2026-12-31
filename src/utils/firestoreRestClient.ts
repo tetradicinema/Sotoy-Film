@@ -41,8 +41,9 @@ const MAX_CATEGORY_ARTICLES = 500;
 const ARTICLE_LIST_FIELDS = [
   'id', 'title', 'slug', 'excerpt', 'coverImage', 'category', 'subCategory',
   'authorId', 'author', 'publishedAt', 'publishedAtTimestamp', 'readTime',
-  'skorSotoy', 'featured', 'heroSlider', 'views', 'likes', 'commentsCount',
-  'tags', 'relatedFilmId', 'relatedFilmIds', 'status', 'scheduledAt',
+  'skorSotoy', 'reviewRating', 'reviewedProduct', 'featured', 'heroSlider',
+  'views', 'likes', 'commentsCount', 'tags', 'relatedFilmId',
+  'relatedFilmIds', 'status', 'scheduledAt',
 ];
 
 /**

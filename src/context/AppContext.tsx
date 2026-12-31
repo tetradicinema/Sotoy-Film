@@ -46,6 +46,7 @@ import { buildFranchisePath } from '../utils/franchiseHelpers';
 import { normalizeArticleCategory, normalizeInterestLabel, normalizeInterestProfile } from '../utils/articleCategory';
 import { isArticleCounted } from '../utils/categoryIndexing';
 import { resolveArticleDates } from '../utils/articleDates';
+import { sanitizeArticleWriteFields } from '../utils/articleReviewScore';
 import { getCollectionItemKey, reorderByKeys } from '../utils/collectionHelpers';
 import { useRestDataFallback, mergeArticleCollections } from '../hooks/useRestDataFallback';
 import { mergeCmsRefreshArticles } from '../utils/cmsArticleSort';
@@ -287,6 +288,12 @@ export type AppView =
 
 export type AuthStatus = 'loading' | 'authenticated' | 'guest';
 
+export interface UpdateArticleOptions {
+  silent?: boolean;
+  /** Fields that must be removed with Firestore deleteField() on this update. */
+  deleteFields?: Array<'reviewRating'>;
+}
+
 interface AppContextType {
   authStatus: AuthStatus;
   currentUser: User;
@@ -440,7 +447,7 @@ interface AppContextType {
   closeShareModal: () => void;
   // Content creation
   addArticle: (newArticle: Omit<Article, 'id' | 'publishedAt' | 'views' | 'likes' | 'commentsCount'>) => Promise<boolean>;
-  updateArticle: (id: string, updatedFields: Partial<Article>, options?: { silent?: boolean }) => Promise<boolean>;
+  updateArticle: (id: string, updatedFields: Partial<Article>, options?: UpdateArticleOptions) => Promise<boolean>;
   deleteArticle: (id: string) => Promise<void>;
   addBuzzPost: (
     content: string,
@@ -5289,7 +5296,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: _incomingUpdatedAt,
       ...articleFields
     } = newArticle as any;
-    const created = {
+    const created = sanitizeArticleWriteFields({
       ...articleFields,
       id: articleId,
       status,
@@ -5304,7 +5311,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       views: 1,
       likes: 0,
       commentsCount: 0,
-    } as Article;
+    } as Article);
 
     try {
       // Remove any undefined properties which crash Firestore setDoc
@@ -5343,7 +5350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Update Article in Firestore
-  const updateArticle = async (id: string, updatedFields: Partial<Article>, options?: { silent?: boolean }): Promise<boolean> => {
+  const updateArticle = async (id: string, updatedFields: Partial<Article>, options?: UpdateArticleOptions): Promise<boolean> => {
     if (!requireVerified()) return false;
     const targetArticle = resolvedArticles.find(a => a.id === id);
     const isAuthor = targetArticle?.author?.id === currentUser.id || targetArticle?.authorId === currentUser.id;
@@ -5364,7 +5371,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     try {
-      const updatesToSave: Partial<Article> = { ...updatedFields };
+      const updatesToSave: Partial<Article> = sanitizeArticleWriteFields({ ...updatedFields });
+      const fieldsToDelete = new Set(options?.deleteFields ?? []);
       const targetStatus = updatesToSave.status || targetArticle?.status;
       const dates = targetStatus
         ? resolveArticleDates({
@@ -5384,19 +5392,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         delete updatesToSave.publishedAt;
         delete updatesToSave.publishedAtTimestamp;
       }
-      // Remove any undefined properties which crash Firestore updateDoc
+      // Remove any undefined properties which crash Firestore updateDoc.
+      // Explicit deletions are added afterwards because JSON cloning would
+      // lose the FieldValue deleteField() sentinel.
       const sanitizedUpdates = JSON.parse(JSON.stringify(updatesToSave));
+      if (fieldsToDelete.has('reviewRating')) {
+        sanitizedUpdates.reviewRating = deleteField();
+      }
       console.log('[Article] Updating document:', id, sanitizedUpdates);
       await updateDoc(doc(db, 'articles', id), sanitizedUpdates);
+      const clientUpdates: Partial<Article> = { ...updatesToSave };
+      const shouldDeleteReviewRating = fieldsToDelete.has('reviewRating');
+      if (shouldDeleteReviewRating) {
+        delete clientUpdates.reviewRating;
+      }
       // Update the loaded row, or append it when the save target was never
       // loaded (a draft outside the first CMS page). Mapping alone used to
       // drop the save result.
       const applyUpdatedArticle = (prev: Article[]): Article[] => {
         if (prev.some(article => article.id === id)) {
-          return prev.map(article => (article.id === id ? { ...article, ...updatesToSave } : article));
+          return prev.map(article => {
+            if (article.id !== id) return article;
+            const next = { ...article, ...clientUpdates };
+            if (shouldDeleteReviewRating) delete next.reviewRating;
+            return next;
+          });
         }
         const base = (targetArticle ?? {}) as Partial<Article>;
-        return [...prev, { ...base, ...updatesToSave, id } as Article];
+        const next = { ...base, ...clientUpdates, id } as Article;
+        if (shouldDeleteReviewRating) delete next.reviewRating;
+        return [...prev, next];
       };
       if (!options?.silent) {
         setArticles(applyUpdatedArticle);
@@ -6181,8 +6206,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Kamu menyukai artikel ini!', 'success');
 
     try {
-      const sanitizedArticle = JSON.parse(JSON.stringify(updatedArticle));
-      await setDoc(doc(db, 'articles', articleId), sanitizedArticle);
+      // Partial update only: a full setDoc from the shared list would overwrite
+      // fields omitted by the light REST projection (reviewRating,
+      // reviewedProduct, body/SEO fields) when the article is liked.
+      await updateDoc(doc(db, 'articles', articleId), { likes: updatedArticle.likes });
     } catch (error: any) {
       setArticles(previousArticles);
       console.error('[Article] Error liking article:', error);
@@ -6932,10 +6959,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const bulkUpdateArticles = async (articleIds: string[], updates: Partial<Article>): Promise<boolean> => {
     try {
       const now = new Date();
-      const baseUpdates: Partial<Article> = {
+      const baseUpdates: Partial<Article> = sanitizeArticleWriteFields({
         ...updates,
         updatedAt: now.toISOString(),
-      };
+      });
       const patches = articleIds.map(id => {
         const existing = resolvedArticles.find(a => a.id === id);
         const targetStatus = baseUpdates.status || existing?.status;

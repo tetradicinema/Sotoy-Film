@@ -73,6 +73,7 @@
     "test:embeds": "node --import tsx scripts/test-embeds.ts && node --import tsx scripts/test-embeds.iframe.ts",
     "test:tmdb-media-type": "node --import tsx scripts/test-tmdb-media-type.ts",
     "test:article-review": "node --import tsx scripts/test-article-review.ts",
+    "test:article-review-score": "node --import tsx scripts/test-article-review-score.ts",
     "test:review-backfill-apply": "node --import tsx --test scripts/test-review-backfill-apply.ts",
     "test:review-jsonld": "node --import tsx scripts/test-review-jsonld.ts",
     "test:functions": "npm --prefix functions test",

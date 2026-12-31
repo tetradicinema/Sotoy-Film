@@ -44,7 +44,7 @@ import { canAutosave } from '../../utils/articleFlow';
 import { MainCategory, SubCategory, FilmItem, ArticleVersion } from '../../types';
 import { db, storage } from '../../lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, collection, query, where, orderBy } from 'firebase/firestore';
+import { doc, getDoc, getDocs, setDoc, deleteDoc, deleteField, onSnapshot, collection, query, where, orderBy } from 'firebase/firestore';
 import { ArticleEditor } from '../CMS/ArticleEditor';
 import { RichTextEditor } from '../CMS/RichTextEditor';
 import { DEFAULT_AVATAR, DEFAULT_POSTER, DEFAULT_COVER } from '../../data/mockData';
@@ -62,6 +62,14 @@ import {
 } from '../../utils/imageOptimize';
 import { findSlugConflict, makeUniqueSlug } from '../../utils/articleSlug';
 import { normalizeSlugInput, sanitizeSlugTyping } from '../../utils/slugify';
+import { isValidReviewRating } from '../../utils/articleReview';
+import {
+  buildReviewRatingWrite,
+  formatReviewRatingInput,
+  getReviewSyncHints,
+  isFilmSeriesReviewArticle,
+  parseReviewRatingInput,
+} from '../../utils/articleReviewScore';
 
 interface CoEditor {
   userId: string;
@@ -79,6 +87,7 @@ export const WriteArticlePage: React.FC = () => {
     isAdmin,
     articles,
     films,
+    allUsersIncludingNonPublic,
     selectedArticleId,
     setLoginModalOpen,
     addArticle,
@@ -151,6 +160,14 @@ export const WriteArticlePage: React.FC = () => {
   const [selectedFilmIds, setSelectedFilmIds] = useState<string[]>([]);
   const [filmSearchQuery, setFilmSearchQuery] = useState('');
   const [isFilmSearchOpen, setIsFilmSearchOpen] = useState(false);
+
+  // Optional "Skor Sotoy" review score (film/series reviews only).
+  const [reviewRatingInput, setReviewRatingInput] = useState('');
+  const [existingReviewRating, setExistingReviewRating] = useState<number | null>(null);
+  const existingReviewRatingRef = useRef<number | null>(null);
+  useEffect(() => {
+    existingReviewRatingRef.current = existingReviewRating;
+  }, [existingReviewRating]);
 
   // Versioning state
   const [versions, setVersions] = useState<ArticleVersion[]>([]);
@@ -304,6 +321,45 @@ export const WriteArticlePage: React.FC = () => {
 
   const selectedFilm = selectedFilms[0] || null;
 
+  const isFilmSeriesReview = isFilmSeriesReviewArticle({ subCategory });
+  const parsedReviewRating = useMemo(
+    () => parseReviewRatingInput(reviewRatingInput),
+    [reviewRatingInput]
+  );
+  const reviewRatingWritePreview = useMemo(
+    () =>
+      buildReviewRatingWrite({
+        subCategory,
+        input: reviewRatingInput,
+        existingReviewRating,
+      }),
+    [subCategory, reviewRatingInput, existingReviewRating]
+  );
+  const activeArticleId = editingId || selectedArticleId;
+  const activeArticleRecord = useMemo(
+    () => (activeArticleId ? articles.find(article => article.id === activeArticleId) : undefined),
+    [articles, activeArticleId]
+  );
+  const articleAuthorId =
+    activeArticleRecord?.authorId || activeArticleRecord?.author?.id || currentUser.id;
+  const articleAuthorUser = useMemo(() => {
+    const found = allUsersIncludingNonPublic.find(user => user.id === articleAuthorId);
+    if (found) return found;
+    if (articleAuthorId === currentUser.id) return currentUser;
+    return null;
+  }, [allUsersIncludingNonPublic, articleAuthorId, currentUser]);
+  const reviewSyncHints = useMemo(
+    () =>
+      getReviewSyncHints({
+        subCategory,
+        score: parsedReviewRating.kind === 'valid' ? parsedReviewRating.value : null,
+        relatedFilmId: selectedFilmIds[0] ?? null,
+        authorId: articleAuthorId,
+        authorUser: articleAuthorUser,
+      }),
+    [subCategory, parsedReviewRating, selectedFilmIds, articleAuthorId, articleAuthorUser]
+  );
+
   // Filtered films for auto-complete search
   const filteredFilms = useMemo(() => {
     if (!filmSearchQuery.trim()) return [];
@@ -373,6 +429,7 @@ export const WriteArticlePage: React.FC = () => {
     tagsInput,
     readTime,
     selectedFilmIds,
+    reviewRatingInput,
     seoTitle,
     metaDescription,
     ogImage,
@@ -400,6 +457,7 @@ export const WriteArticlePage: React.FC = () => {
       tagsInput,
       readTime,
       selectedFilmIds,
+      reviewRatingInput,
       seoTitle,
       metaDescription,
       ogImage,
@@ -425,6 +483,7 @@ export const WriteArticlePage: React.FC = () => {
     tagsInput,
     readTime,
     selectedFilmIds,
+    reviewRatingInput,
     seoTitle,
     metaDescription,
     ogImage,
@@ -507,6 +566,15 @@ export const WriteArticlePage: React.FC = () => {
         } else {
           setSelectedFilmIds([]);
         }
+        const loadedReviewRating =
+          typeof found.reviewRating === 'number' && isValidReviewRating(found.reviewRating)
+            ? found.reviewRating
+            : null;
+        existingReviewRatingRef.current = loadedReviewRating;
+        setExistingReviewRating(loadedReviewRating);
+        setReviewRatingInput(
+          loadedReviewRating !== null ? formatReviewRatingInput(loadedReviewRating) : ''
+        );
 
         if (validStatus === 'published' || validStatus === 'scheduled') {
           const backupRef = doc(db, 'articles', found.id, 'autosaves', currentUser.id);
@@ -542,6 +610,9 @@ export const WriteArticlePage: React.FC = () => {
         setContentFormat('tiptap');
         setContentJson('');
         setSelectedFilmIds([]);
+        existingReviewRatingRef.current = null;
+        setExistingReviewRating(null);
+        setReviewRatingInput('');
         setArticleStatus('published');
         setSeoTitle('');
         setMetaDescription('');
@@ -585,6 +656,14 @@ export const WriteArticlePage: React.FC = () => {
     setOgImage(backupOgFollowsCover ? backupCover : backupOg);
     setTagsInput((autosaveBackupData.tags || []).join(', '));
     if (autosaveBackupData.relatedFilmIds) setSelectedFilmIds(autosaveBackupData.relatedFilmIds);
+    if (autosaveBackupData.reviewRatingCleared === true) {
+      setReviewRatingInput('');
+    } else if (
+      typeof autosaveBackupData.reviewRating === 'number' &&
+      isValidReviewRating(autosaveBackupData.reviewRating)
+    ) {
+      setReviewRatingInput(formatReviewRatingInput(autosaveBackupData.reviewRating));
+    }
     setShowRestoreBanner(false);
     showToast('Perubahan terbaru berhasil dipulihkan dari cadangan.', 'success');
   };
@@ -626,6 +705,11 @@ export const WriteArticlePage: React.FC = () => {
           }
         }
         const cleanTags = form.tagsInput.split(',').map(t => t.trim()).filter(Boolean);
+        const draftRatingWrite = buildReviewRatingWrite({
+          subCategory: form.subCategory,
+          input: form.reviewRatingInput,
+          existingReviewRating: null,
+        });
         const payload = {
           id: newId,
           title: form.title.trim(),
@@ -654,6 +738,9 @@ export const WriteArticlePage: React.FC = () => {
             role: currentUser.role,
           },
           authorId: currentUser.id,
+          ...(draftRatingWrite.status === 'valid' && draftRatingWrite.reviewRating !== undefined
+            ? { reviewRating: draftRatingWrite.reviewRating }
+            : {}),
         };
         const success = await addArticle(payload as any);
         if (success) {
@@ -720,6 +807,7 @@ export const WriteArticlePage: React.FC = () => {
       coverImageHeight: form.coverImageHeight,
       tagsInput: form.tagsInput,
       selectedFilmIds: form.selectedFilmIds,
+      reviewRatingInput: form.reviewRatingInput,
       seoTitle: form.seoTitle,
       metaDescription: form.metaDescription,
       ogImage: form.ogImage,
@@ -766,6 +854,11 @@ export const WriteArticlePage: React.FC = () => {
       }
 
       const cleanTags = form.tagsInput.split(',').map(t => t.trim()).filter(Boolean);
+      const ratingWrite = buildReviewRatingWrite({
+        subCategory: form.subCategory,
+        input: form.reviewRatingInput,
+        existingReviewRating: existingReviewRatingRef.current,
+      });
       const payload: Record<string, any> = {
         title: form.title,
         slug: finalSlug,
@@ -792,18 +885,47 @@ export const WriteArticlePage: React.FC = () => {
         payload.relatedFilmId = form.selectedFilmIds[0];
       }
 
+      if (ratingWrite.status === 'valid' && ratingWrite.reviewRating !== undefined) {
+        payload.reviewRating = ratingWrite.reviewRating;
+      }
+
+      const deleteFields: Array<'reviewRating'> = ratingWrite.deleteReviewRating
+        ? ['reviewRating']
+        : [];
+
       if (isPublishedOrScheduled) {
         const backupRef = doc(db, 'articles', targetId, 'autosaves', currentUser.id);
+        const backupRatingState =
+          ratingWrite.status === 'valid'
+            ? { reviewRatingCleared: false }
+            : ratingWrite.status === 'empty'
+            ? { reviewRatingCleared: ratingWrite.deleteReviewRating }
+            : {};
         await setDoc(backupRef, {
           ...payload,
+          ...backupRatingState,
           status: form.articleStatus,
           savedAt: new Date().toISOString(),
         }, { merge: true });
       } else {
-        await updateArticle(targetId, {
-          ...payload,
-          status: 'draft',
-        }, { silent: true });
+        await updateArticle(
+          targetId,
+          {
+            ...payload,
+            status: 'draft',
+          },
+          {
+            silent: true,
+            ...(deleteFields.length > 0 ? { deleteFields } : {}),
+          }
+        );
+        if (ratingWrite.status === 'valid' && ratingWrite.reviewRating !== undefined) {
+          existingReviewRatingRef.current = ratingWrite.reviewRating;
+          setExistingReviewRating(ratingWrite.reviewRating);
+        } else if (ratingWrite.deleteReviewRating) {
+          existingReviewRatingRef.current = null;
+          setExistingReviewRating(null);
+        }
       }
 
       lastSavedHashRef.current = snapshot;
@@ -856,6 +978,7 @@ export const WriteArticlePage: React.FC = () => {
       coverImageHeight: form.coverImageHeight,
       tagsInput: form.tagsInput,
       selectedFilmIds: form.selectedFilmIds,
+      reviewRatingInput: form.reviewRatingInput,
       seoTitle: form.seoTitle,
       metaDescription: form.metaDescription,
       ogImage: form.ogImage,
@@ -889,6 +1012,7 @@ export const WriteArticlePage: React.FC = () => {
           coverImageHeight: currentForm.coverImageHeight,
           tagsInput: currentForm.tagsInput,
           selectedFilmIds: currentForm.selectedFilmIds,
+          reviewRatingInput: currentForm.reviewRatingInput,
           seoTitle: currentForm.seoTitle,
           metaDescription: currentForm.metaDescription,
           ogImage: currentForm.ogImage,
@@ -922,6 +1046,7 @@ export const WriteArticlePage: React.FC = () => {
     coverImageHeight,
     tagsInput,
     selectedFilmIds,
+    reviewRatingInput,
     seoTitle,
     metaDescription,
     ogImage,
@@ -1234,6 +1359,9 @@ export const WriteArticlePage: React.FC = () => {
     setReadTime('5 mnt baca');
     setSelectedFilmIds([]);
     setFilmSearchQuery('');
+    existingReviewRatingRef.current = null;
+    setExistingReviewRating(null);
+    setReviewRatingInput('');
     setSeoTitle('');
     setMetaDescription('');
     setOgImage('');
@@ -1305,6 +1433,16 @@ export const WriteArticlePage: React.FC = () => {
     });
     if (saveBlockMessage) {
       showToast(saveBlockMessage, 'error');
+      return;
+    }
+
+    const ratingWrite = buildReviewRatingWrite({
+      subCategory,
+      input: reviewRatingInput,
+      existingReviewRating: existingReviewRatingRef.current,
+    });
+    if (ratingWrite.status === 'invalid') {
+      showToast(ratingWrite.error || 'Skor Sotoy tidak valid.', 'error');
       return;
     }
 
@@ -1399,6 +1537,13 @@ export const WriteArticlePage: React.FC = () => {
         delete payload.relatedFilmId;
       }
 
+      if (ratingWrite.status === 'valid' && ratingWrite.reviewRating !== undefined) {
+        payload.reviewRating = ratingWrite.reviewRating;
+      }
+      const deleteFields: Array<'reviewRating'> = ratingWrite.deleteReviewRating
+        ? ['reviewRating']
+        : [];
+
       if (targetStatus === 'scheduled' && scheduledAtDate) {
         payload.scheduledAt = scheduledAtDate;
       }
@@ -1422,8 +1567,19 @@ export const WriteArticlePage: React.FC = () => {
           : targetStatus === 'published' ? 'Pembaruan Artikel Terbit' : targetStatus === 'scheduled' ? 'Penjadwalan Terbit' : 'Penyimpanan Draf',
         targetId
       );
-      const success = await updateArticle(targetId, payload);
+      const success = await updateArticle(
+        targetId,
+        payload,
+        deleteFields.length > 0 ? { deleteFields } : undefined
+      );
       if (success) {
+        if (ratingWrite.status === 'valid' && ratingWrite.reviewRating !== undefined) {
+          existingReviewRatingRef.current = ratingWrite.reviewRating;
+          setExistingReviewRating(ratingWrite.reviewRating);
+        } else if (ratingWrite.deleteReviewRating) {
+          existingReviewRatingRef.current = null;
+          setExistingReviewRating(null);
+        }
         // Mark the saved state clean so the autosave timer cannot write a
         // stale draft status over a publish immediately afterwards.
         setArticleStatus(targetStatus);
@@ -1441,6 +1597,7 @@ export const WriteArticlePage: React.FC = () => {
           coverImageHeight,
           tagsInput,
           selectedFilmIds,
+          reviewRatingInput,
           seoTitle,
           metaDescription,
           ogImage,
@@ -2114,6 +2271,97 @@ export const WriteArticlePage: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {/* Skor Sotoy (reviewRating) — film/series reviews only */}
+              {isFilmSeriesReview && (
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <label
+                        htmlFor="write-review-rating-input"
+                        className="block text-xs font-bold text-white flex items-center gap-2"
+                      >
+                        <Star className="w-4 h-4 text-amber-400" />
+                        <span>Skor Sotoy untuk Ulasan Film/Series (Opsional)</span>
+                      </label>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Nilai 1–10 dengan maksimal satu angka desimal. Gunakan titik atau koma
+                        (contoh: 8.5 atau 8,5). Kosongkan jika artikel ini tidak memberi skor.
+                      </p>
+                    </div>
+                    {existingReviewRating !== null && (
+                      <span className="px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-bold font-mono shrink-0">
+                        Skor tersimpan: {existingReviewRating}/10
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      id="write-review-rating-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={reviewRatingInput}
+                      onChange={e => setReviewRatingInput(e.target.value)}
+                      placeholder="Contoh: 8.5"
+                      aria-invalid={parsedReviewRating.kind === 'invalid'}
+                      className={`w-full sm:w-44 bg-slate-950 border rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 ${
+                        parsedReviewRating.kind === 'invalid'
+                          ? 'border-rose-500 focus:border-rose-400 focus:ring-rose-400'
+                          : 'border-slate-700 focus:border-amber-400 focus:ring-amber-400'
+                      }`}
+                    />
+                    {parsedReviewRating.kind === 'valid' && (
+                      <span className="px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-bold font-mono">
+                        {parsedReviewRating.value}/10
+                      </span>
+                    )}
+                  </div>
+
+                  {parsedReviewRating.kind === 'invalid' && (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-1.5 text-[11px] leading-relaxed text-rose-300"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        {reviewRatingWritePreview.error ||
+                          'Skor Sotoy harus berupa angka 1-10 dengan maksimal satu angka desimal.'}
+                      </span>
+                    </p>
+                  )}
+
+                  {reviewRatingWritePreview.deleteReviewRating && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-200"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                      <span>{reviewRatingWritePreview.warning}</span>
+                    </div>
+                  )}
+
+                  {reviewSyncHints.missingFilm && (
+                    <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-300">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Pilih minimal satu film terkait di bagian atas agar Skor Sotoy dapat
+                        disinkronkan ke rating film.
+                      </span>
+                    </p>
+                  )}
+
+                  {reviewSyncHints.ineligibleRole && (
+                    <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-300">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Skor Sotoy tetap tersimpan di artikel, tetapi rating film tidak akan
+                        tersinkron karena peran penulis saat ini bukan Kritikus Sotoy.
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Excerpt */}
               <div>
@@ -3011,6 +3259,9 @@ export const WriteArticlePage: React.FC = () => {
                     setExcerpt('');
                     setContent('');
                     setSelectedFilmIds([]);
+                    existingReviewRatingRef.current = null;
+                    setExistingReviewRating(null);
+                    setReviewRatingInput('');
                     setTagsInput('Film, Bioskop, Review');
                     showToast('Form artikel siap untuk penulisan artikel baru.');
                   }}
