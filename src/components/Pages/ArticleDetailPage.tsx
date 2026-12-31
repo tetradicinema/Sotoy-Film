@@ -37,6 +37,11 @@ import { useDynamicArticleAuthor } from '../../hooks/useDynamicArticleAuthor';
 import { SEOHead } from '../SEO/SEOHead';
 import { createArticleSchemaFromArticle, generateBreadcrumbSchema } from '../../utils/schemaHelpers';
 import { buildArticleBreadcrumbs, toSchemaItems } from '../../utils/breadcrumbs';
+import {
+  buildReviewJsonLd,
+  formatReviewScoreLabel,
+  normalizeReviewAuthorName,
+} from '../../utils/reviewJsonLd';
 import { StarRating } from '../Common/StarRating';
 import { AddToCollectionModal } from '../Modals/AddToCollectionModal';
 import { CollectionPickerPopover } from '../Common/CollectionPickerPopover';
@@ -338,6 +343,28 @@ export const ArticleDetailPage: React.FC = () => {
     authorAvatar: author.avatarURL || author.avatar || article.author.avatar,
   });
 
+  // Review JSON-LD is emitted only for live film/series reviews with a valid
+  // 1-10 score and an exact, resolvable related film. The same label is
+  // rendered visibly below the title so marked-up ratings stay transparent.
+  const relatedFilmId =
+    typeof article.relatedFilmId === 'string' ? article.relatedFilmId.trim() : '';
+  const relatedFilm = relatedFilmId
+    ? films.find(film => film.id === relatedFilmId) ?? null
+    : null;
+  const embeddedReviewAuthorName = normalizeReviewAuthorName(article.author?.name);
+  const dynamicReviewAuthorName = !author.loading
+    ? normalizeReviewAuthorName(author.displayName || author.name)
+    : '';
+  const reviewSchema = buildReviewJsonLd({
+    article,
+    film: relatedFilm,
+    authorName: dynamicReviewAuthorName || embeddedReviewAuthorName || undefined,
+    canonicalUrl: seoUrl,
+  });
+  const reviewScoreLabel = reviewSchema
+    ? formatReviewScoreLabel(reviewSchema.reviewRating.ratingValue)
+    : null;
+
   return (
     <div className="min-h-screen py-8">
       <SEOHead
@@ -352,7 +379,11 @@ export const ArticleDetailPage: React.FC = () => {
           avatar: author.avatarURL || author.avatar || article.author.avatar,
         }}
         keywords={[...(article.tags || []), 'sotoy film', article.category, article.subCategory]}
-        schema={[breadcrumbSchema, articleSchema]}
+        schema={[
+          breadcrumbSchema,
+          articleSchema,
+          ...(reviewSchema ? [reviewSchema as unknown as Record<string, any>] : []),
+        ]}
       />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         
@@ -407,6 +438,17 @@ export const ArticleDetailPage: React.FC = () => {
           <h1 className="font-display font-black text-2xl sm:text-4xl text-white tracking-tight leading-tight">
             {article.title}
           </h1>
+
+          {/* Visible Skor Sotoy for the Review JSON-LD ratingValue */}
+          {reviewScoreLabel && (
+            <div
+              id="article-review-score"
+              className="inline-flex items-center gap-2 rounded-xl border border-[#FF2E7E]/40 bg-[#FF2E7E]/10 px-3.5 py-2 text-xs sm:text-sm font-black text-[#FF2E7E]"
+            >
+              <Star className="w-4 h-4 fill-current" />
+              <span>{reviewScoreLabel}</span>
+            </div>
+          )}
 
           {/* Excerpt */}
           <p className="text-slate-300 text-sm sm:text-base leading-relaxed italic border-l-4 border-[#FF2E7E] pl-4">

@@ -9,7 +9,12 @@
  *   npm run test:review-jsonld
  */
 
-import { buildReviewJsonLd, type ReviewJsonLdInput } from '../src/utils/reviewJsonLd.js';
+import {
+  buildReviewJsonLd,
+  formatReviewScoreLabel,
+  normalizeReviewAuthorName,
+  type ReviewJsonLdInput,
+} from '../src/utils/reviewJsonLd.js';
 import type { ReviewArticleSnapshot } from '../src/utils/articleReview.js';
 import { DEFAULT_BASE_URL } from '../src/utils/seoMetadata.js';
 
@@ -64,6 +69,7 @@ const movieFilm = {
   title: 'Film Uji',
   slug: 'film-uji',
   type: 'movie',
+  poster: '/film-uji.jpg',
 };
 
 const runTests = () => {
@@ -85,9 +91,10 @@ const runTests = () => {
         {
           '@type': 'Movie',
           name: 'Film Uji',
+          image: `${DEFAULT_BASE_URL}/film-uji.jpg`,
           url: `${DEFAULT_BASE_URL}/film/film-uji`,
         },
-        'movie: itemReviewed Movie with film URL'
+        'movie: itemReviewed Movie with image and film URL'
       );
       assertEquals(
         schema.reviewRating,
@@ -148,6 +155,7 @@ const runTests = () => {
         category: 'series',
         title: 'Review Serial Uji',
         slug: 'review-serial-uji',
+        relatedFilmId: 'film-2',
       }),
       film: { id: 'film-2', title: 'Serial Uji', type: 'series' },
     });
@@ -296,6 +304,184 @@ const runTests = () => {
     for (const [label, input] of inputs) {
       assertEquals(buildReviewJsonLd(input), null, `ineligible: ${label} -> null`);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Live status gating (emit only live articles)
+  // -------------------------------------------------------------------------
+  {
+    const fixedNow = new Date('2026-06-01T00:00:00.000Z');
+    const futureScheduled = buildReviewJsonLd({
+      article: makeArticle({
+        status: 'scheduled',
+        scheduledAt: '2026-06-02T00:00:00.000Z',
+      }),
+      film: movieFilm,
+      now: fixedNow,
+    });
+    const pastScheduled = buildReviewJsonLd({
+      article: makeArticle({
+        status: 'scheduled',
+        scheduledAt: '2026-05-31T00:00:00.000Z',
+      }),
+      film: movieFilm,
+      now: fixedNow,
+    });
+    const draft = buildReviewJsonLd({
+      article: makeArticle({ status: 'draft' }),
+      film: movieFilm,
+      now: fixedNow,
+    });
+    const trash = buildReviewJsonLd({
+      article: makeArticle({ status: 'trash' }),
+      film: movieFilm,
+      now: fixedNow,
+    });
+    const legacyNoStatus = buildReviewJsonLd({
+      article: makeArticle({ status: undefined }),
+      film: movieFilm,
+      now: fixedNow,
+    });
+
+    assertEquals(draft, null, 'live gating: draft review omits Review JSON-LD');
+    assertEquals(trash, null, 'live gating: trashed review omits Review JSON-LD');
+    assertEquals(
+      futureScheduled,
+      null,
+      'live gating: future scheduled review omits Review JSON-LD'
+    );
+    assert(Boolean(pastScheduled), 'live gating: past scheduled review emits Review JSON-LD');
+    assert(Boolean(legacyNoStatus), 'live gating: legacy article without status is live');
+  }
+
+  // -------------------------------------------------------------------------
+  // Related film resolution & image
+  // -------------------------------------------------------------------------
+  {
+    const missingRelatedFilmId = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: undefined }),
+      film: movieFilm,
+    });
+    const blankRelatedFilmId = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: '   ' }),
+      film: movieFilm,
+    });
+    const mismatchedFilm = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-1' }),
+      film: { ...movieFilm, id: 'film-other' },
+    });
+    const missingFilmId = buildReviewJsonLd({
+      article: makeArticle({ relatedFilmId: 'film-1' }),
+      film: { title: 'Film Uji', slug: 'film-uji', type: 'movie' },
+    });
+
+    assertEquals(
+      missingRelatedFilmId,
+      null,
+      'film resolution: missing relatedFilmId omits Review JSON-LD'
+    );
+    assertEquals(
+      blankRelatedFilmId,
+      null,
+      'film resolution: blank relatedFilmId omits Review JSON-LD'
+    );
+    assertEquals(
+      mismatchedFilm,
+      null,
+      'film resolution: film id mismatching relatedFilmId omits Review JSON-LD'
+    );
+    assertEquals(
+      missingFilmId,
+      null,
+      'film resolution: film without id cannot be proven to match relatedFilmId'
+    );
+
+    const backdropFallback = buildReviewJsonLd({
+      article: makeArticle(),
+      film: {
+        id: 'film-1',
+        title: 'Film Uji',
+        slug: 'film-uji',
+        type: 'movie',
+        poster: '   ',
+        backdrop: '/film-uji-backdrop.jpg',
+      },
+    });
+    assertEquals(
+      (backdropFallback?.itemReviewed as any)?.image,
+      `${DEFAULT_BASE_URL}/film-uji-backdrop.jpg`,
+      'film image: backdrop is used when poster is blank'
+    );
+
+    const noImage = buildReviewJsonLd({
+      article: makeArticle(),
+      film: { id: 'film-1', title: 'Film Uji', slug: 'film-uji', type: 'movie' },
+    });
+    assert(Boolean(noImage), 'film image: missing poster/backdrop still emits Review');
+    assert(
+      Boolean(noImage) && !('image' in (noImage!.itemReviewed as any)),
+      'film image: image is omitted when film has no poster/backdrop'
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Real author gating
+  // -------------------------------------------------------------------------
+  {
+    const placeholderAuthor = buildReviewJsonLd({
+      article: makeArticle({
+        author: { id: 'user-1', name: 'Tim Redaksi' },
+      }),
+      film: movieFilm,
+    });
+    const placeholderAuthorWithLiveOverride = buildReviewJsonLd({
+      article: makeArticle({
+        author: { id: 'user-1', name: 'Tim Redaksi' },
+      }),
+      film: movieFilm,
+      authorName: 'Raka Pratama',
+    });
+    const missingEmbeddedAuthor = buildReviewJsonLd({
+      article: makeArticle({ authorId: 'user-1', author: null }),
+      film: movieFilm,
+    });
+
+    assertEquals(
+      placeholderAuthor,
+      null,
+      'author: synthetic Tim Redaksi fallback omits Review JSON-LD'
+    );
+    assertEquals(
+      placeholderAuthorWithLiveOverride?.author.name,
+      'Raka Pratama',
+      'author: real live author name overrides a placeholder snapshot'
+    );
+    assertEquals(
+      missingEmbeddedAuthor,
+      null,
+      'author: missing embedded author name omits Review JSON-LD'
+    );
+    assertEquals(normalizeReviewAuthorName('  Redaksi Sotoy Film  '), '', 'author: placeholder normalized to empty');
+    assertEquals(normalizeReviewAuthorName('  Kritikus Uji  '), 'Kritikus Uji', 'author: real name trimmed');
+  }
+
+  // -------------------------------------------------------------------------
+  // Visible score label (must match page + bot body)
+  // -------------------------------------------------------------------------
+  {
+    assertEquals(
+      formatReviewScoreLabel(8.5),
+      'Skor Sotoy 8.5/10',
+      'visible score: decimal score label'
+    );
+    assertEquals(
+      formatReviewScoreLabel(9),
+      'Skor Sotoy 9.0/10',
+      'visible score: whole score uses one decimal'
+    );
+    assertEquals(formatReviewScoreLabel(0), null, 'visible score: out-of-range score omitted');
+    assertEquals(formatReviewScoreLabel('8.5'), null, 'visible score: string score omitted');
+    assertEquals(formatReviewScoreLabel(undefined), null, 'visible score: missing score omitted');
   }
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);

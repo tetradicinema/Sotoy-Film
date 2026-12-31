@@ -591,6 +591,25 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
     });
   }
 
+  // Related film fixture resolved by id for Review JSON-LD.
+  if (urlStr.includes('/documents/films/film-review-1')) {
+    return new Response(JSON.stringify({
+      name: 'projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/films/film-review-1',
+      fields: {
+        title: { stringValue: 'Film Review Fixture' },
+        slug: { stringValue: 'film-review-fixture' },
+        type: { stringValue: 'movie' },
+        year: { integerValue: '2026' },
+        poster: { stringValue: '/film-review-poster.jpg' },
+        backdrop: { stringValue: '/film-review-backdrop.jpg' },
+        synopsis: { stringValue: 'Film fixture synopsis.' },
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
   // Editorial-evidence fixtures for the /film/:slug robots policy.
   for (const fixture of [
     { slug: 'film-critic-votes', title: 'Critic Voted Film', totalVotes: 0, criticVotes: 1 },
@@ -739,6 +758,67 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
             fields: {
               name: { stringValue: 'Raka Pratama' },
               email: { stringValue: 'private-author@example.com' }
+            }
+          }
+        }
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
+  if (urlStr.includes('/documents/articles/review-score-article')) {
+    return new Response(JSON.stringify({
+      name: 'projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/review-score-article',
+      fields: {
+        id: { stringValue: 'review-score-article' },
+        title: { stringValue: 'Review Score Article Title' },
+        status: { stringValue: 'published' },
+        slug: { stringValue: 'review-score-article' },
+        excerpt: { stringValue: 'Review score article excerpt.' },
+        coverImage: { stringValue: '/review-score-cover.jpg' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+        relatedFilmId: { stringValue: 'film-review-1' },
+        reviewRating: { doubleValue: 8.5 },
+        authorId: { stringValue: 'author-1' },
+        publishedAt: { stringValue: '2026-10-22T09:30:00.000Z' },
+        content: { stringValue: 'Review score article body.' },
+        author: {
+          mapValue: {
+            fields: {
+              name: { stringValue: 'Raka Pratama' }
+            }
+          }
+        }
+      }
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
+  if (urlStr.includes('/documents/articles/review-missing-film')) {
+    return new Response(JSON.stringify({
+      name: 'projects/gen-lang-client-0523736875/databases/ai-studio-sotoyfilm-256095db-0c8b-47c2-a6bf-e7c4f8d7cfd3/documents/articles/review-missing-film',
+      fields: {
+        id: { stringValue: 'review-missing-film' },
+        title: { stringValue: 'Review Missing Film Title' },
+        status: { stringValue: 'published' },
+        slug: { stringValue: 'review-missing-film' },
+        excerpt: { stringValue: 'Review without a resolvable film.' },
+        category: { stringValue: 'movies' },
+        subCategory: { stringValue: 'reviews' },
+        relatedFilmId: { stringValue: 'film-does-not-exist' },
+        reviewRating: { doubleValue: 7.5 },
+        authorId: { stringValue: 'author-1' },
+        publishedAt: { stringValue: '2026-10-22T09:30:00.000Z' },
+        content: { stringValue: 'Review missing film body.' },
+        author: {
+          mapValue: {
+            fields: {
+              name: { stringValue: 'Raka Pratama' }
             }
           }
         }
@@ -2249,6 +2329,81 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
         newsSchema?.publisher?.logo?.url === clientSchema.publisher.logo.url &&
         newsSchema?.publisher?.logo?.width === clientSchema.publisher.logo.width &&
         newsSchema?.publisher?.logo?.height === clientSchema.publisher.logo.height
+    );
+  }
+
+  // Review JSON-LD (shared builder) — emit only for live film/series reviews
+  // with a valid score and a resolvable related film.
+  {
+    const response = await middleware(botRequest('/artikel/review-score-article'));
+    const html = await response.text();
+    const root = getRootContent(html);
+    const raw = getLdJsonRaw(html);
+    let parsed: any = null;
+    try {
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch {
+      parsed = null;
+    }
+    const nodes: any[] = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    const articleNode = nodes.find(node => node?.['@type'] === 'Article');
+    const reviewNode = nodes.find(node => node?.['@type'] === 'Review');
+
+    check(
+      'bot review article emits one ld+json block containing article + Review',
+      countLdJson(html) === 1 && Boolean(articleNode) && Boolean(reviewNode)
+    );
+    check(
+      'bot review article Review itemReviewed uses resolved film name, image and url',
+      reviewNode?.itemReviewed?.['@type'] === 'Movie' &&
+        reviewNode?.itemReviewed?.name === 'Film Review Fixture' &&
+        reviewNode?.itemReviewed?.image ===
+          'https://www.sotoyfilm.my.id/film-review-poster.jpg' &&
+        reviewNode?.itemReviewed?.url ===
+          'https://www.sotoyfilm.my.id/film/film-review-fixture'
+    );
+    check(
+      'bot review article Review uses live author, article score and canonical URL',
+      reviewNode?.author?.name === 'Raka Pratama' &&
+        reviewNode?.author?.url === 'https://www.sotoyfilm.my.id/user/author-1' &&
+        reviewNode?.reviewRating?.ratingValue === 8.5 &&
+        reviewNode?.reviewRating?.bestRating === 10 &&
+        reviewNode?.reviewRating?.worstRating === 1 &&
+        reviewNode?.url ===
+          'https://www.sotoyfilm.my.id/artikel/review-score-article'
+    );
+    check(
+      'bot review article body visibly shows the same Skor Sotoy 8.5/10',
+      root.includes('Skor Sotoy 8.5/10')
+    );
+    check(
+      'bot review article keeps the review JSON-LD block Helmet-owned for hydration dedupe',
+      /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*\bdata-rh=["']true["']/i.test(
+        html
+      )
+    );
+
+    const missingHtml = await (
+      await middleware(botRequest('/artikel/review-missing-film'))
+    ).text();
+    const missingRoot = getRootContent(missingHtml);
+    const missingRaw = getLdJsonRaw(missingHtml);
+    let missingParsed: any = null;
+    try {
+      missingParsed = missingRaw ? JSON.parse(missingRaw) : null;
+    } catch {
+      missingParsed = null;
+    }
+    const missingNodes: any[] = Array.isArray(missingParsed)
+      ? missingParsed
+      : missingParsed
+        ? [missingParsed]
+        : [];
+    check(
+      'bot review with unresolved related film omits Review JSON-LD and visible score',
+      !missingNodes.some(node => node?.['@type'] === 'Review') &&
+        missingNodes.some(node => node?.['@type'] === 'Article') &&
+        !missingRoot.includes('Skor Sotoy 7.5/10')
     );
   }
 

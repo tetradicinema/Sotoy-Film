@@ -56,6 +56,12 @@ import { buildRouteMetadata, buildUserMetadata, resolveAbsoluteUrl, resolveArtic
 import { hasFilmEditorialValue } from './src/utils/filmIndexing.js';
 import type { User } from './src/types/index.js';
 import { resolveAggregateRating } from './src/utils/aggregateRating.js';
+import { getArticleReviewKind, isValidReviewRating } from './src/utils/articleReview.js';
+import {
+  buildReviewJsonLd,
+  formatReviewScoreLabel,
+  type ReviewJsonLdOutput,
+} from './src/utils/reviewJsonLd.js';
 import { pickArticleIsoDate } from './src/lib/edge/isoDate.js';
 import {
   generateAboutPageSchema,
@@ -1412,6 +1418,41 @@ export default async function middleware(request: Request): Promise<Response> {
       : [];
     const articleSchemaDescription = stripHtmlTags(rawDescription).slice(0, 250);
 
+    // Review JSON-LD: only for live film/series reviews with a valid 1-10 score
+    // and a related film document we can actually resolve. Gear reviews and
+    // non-review articles never enter this branch.
+    let articleReviewSchema: ReviewJsonLdOutput | null = null;
+    let articleReviewScoreLabel: string | null = null;
+    if (
+      collection === 'articles' &&
+      getArticleReviewKind(data.subCategory) === 'film' &&
+      isValidReviewRating(data.reviewRating)
+    ) {
+      const relatedFilmId =
+        typeof data.relatedFilmId === 'string' ? data.relatedFilmId.trim() : '';
+      if (relatedFilmId) {
+        const [filmDoc, authorProfile] = await Promise.all([
+          fetchFullEntityDoc('films', relatedFilmId, deadlineSignal),
+          authorId ? fetchAuthorProfileForSeo(authorId) : Promise.resolve(null),
+        ]);
+        const resolvedFilm = filmDoc
+          ? { ...filmDoc, id: filmDoc.id || relatedFilmId }
+          : null;
+        articleReviewSchema = buildReviewJsonLd({
+          article: data as any,
+          film: resolvedFilm,
+          authorName:
+            authorProfile?.status === 'ok' ? authorProfile.data?.name : undefined,
+          canonicalUrl,
+        });
+        if (articleReviewSchema) {
+          articleReviewScoreLabel = formatReviewScoreLabel(
+            articleReviewSchema.reviewRating.ratingValue
+          );
+        }
+      }
+    }
+
     // 4. Await the shell fetch started before the entity lookup.
     const baseHtml = await baseHtmlPromise;
     if (deadlineSignal.aborted) {
@@ -1426,7 +1467,7 @@ export default async function middleware(request: Request): Promise<Response> {
       return serviceUnavailableResponse();
     }
 
-    const schemaJson = collection === 'films' ? {
+    let schemaJson: Record<string, any> | Record<string, any>[] = collection === 'films' ? {
       '@context': 'https://schema.org',
       '@type': data.type === 'series' ? 'TVSeries' : 'Movie',
       name: data.title || title,
@@ -1478,6 +1519,15 @@ export default async function middleware(request: Request): Promise<Response> {
       mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
     };
 
+    // Keep existing article schema and append the Review node in the same
+    // single JSON-LD block (the client emits both after hydration).
+    if (collection === 'articles' && articleReviewSchema) {
+      schemaJson = [
+        schemaJson as Record<string, any>,
+        articleReviewSchema as unknown as Record<string, any>,
+      ];
+    }
+
     // 5. Inject meta tags and a server-rendered body block, then return HTML
     const storedCoverAlt =
       collection === 'articles' && typeof data.coverImageAlt === 'string'
@@ -1522,7 +1572,9 @@ export default async function middleware(request: Request): Promise<Response> {
       } catch {
         alsoRead = [];
       }
-      bodyHtml = withSiteChrome(buildArticleBodyHtml(data, alsoRead));
+      bodyHtml = withSiteChrome(
+        buildArticleBodyHtml(data, alsoRead, articleReviewScoreLabel)
+      );
     }
     if (deadlineSignal.aborted) {
       stopDeadline();

@@ -302,6 +302,16 @@ export function mapArticleData(raw: Record<string, any>, fallbackSlug: string): 
   if (relatedFilmId) article.relatedFilmId = relatedFilmId;
   const relatedFilmIds = asStringArray(raw.relatedFilmIds);
   if (relatedFilmIds.length > 0) article.relatedFilmIds = relatedFilmIds;
+  const reviewRating = asOptionalNumber(raw.reviewRating);
+  if (reviewRating !== undefined) article.reviewRating = reviewRating;
+  const reviewedProductRaw = asRecord(raw.reviewedProduct);
+  const reviewedProductName = asString(reviewedProductRaw.name).trim();
+  if (reviewedProductName) {
+    const reviewedProductBrand = asString(reviewedProductRaw.brand).trim();
+    article.reviewedProduct = reviewedProductBrand
+      ? { name: reviewedProductName, brand: reviewedProductBrand }
+      : { name: reviewedProductName };
+  }
   if (ARTICLE_STATUSES.has(rawStatus)) article.status = rawStatus;
   const scheduledAt = asString(raw.scheduledAt);
   if (scheduledAt) article.scheduledAt = scheduledAt;

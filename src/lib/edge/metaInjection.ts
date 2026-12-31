@@ -1046,7 +1046,8 @@ function buildArticleAlsoReadHtml(
  */
 export function buildArticleBodyHtml(
   data: Record<string, any>,
-  alsoRead?: ArticleAlsoReadLink[] | null
+  alsoRead?: ArticleAlsoReadLink[] | null,
+  reviewScoreLabel?: string | null
 ): string {
   if (!data || typeof data !== 'object') return '';
 
@@ -1104,6 +1105,15 @@ export function buildArticleBodyHtml(
   const excerpt = toPlainText(data.excerpt);
   if (excerpt) {
     parts.push(`<p>${escapeHtml(excerpt)}</p>`);
+  }
+
+  // Visible review score matching the Review JSON-LD ratingValue. Callers only
+  // pass a label when the Review schema is actually emitted (live film/series
+  // review with a resolved related film).
+  const visibleReviewScore =
+    typeof reviewScoreLabel === 'string' ? reviewScoreLabel.trim() : '';
+  if (visibleReviewScore) {
+    parts.push(`<p>${escapeHtml(visibleReviewScore)}</p>`);
   }
 
   const related = buildArticleRelatedHtml(data);
