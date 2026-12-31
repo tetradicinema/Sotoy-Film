@@ -338,7 +338,7 @@ service cloud.firestore {
     }
 
     function isValidReactionsAggregateUpdate() {
-      let prev = ('reactions' in existing()) ? existing().reactions : {heart:0, mindblown:0, fire:0, laugh:0, clap:0};
+      let prev = ('reactions' in existing()) ? existing().reactions : {'heart':0, 'mindblown':0, 'fire':0, 'laugh':0, 'clap':0};
       let next = incoming().reactions;
       
       let deltaHeart = next.get('heart', 0) - prev.get('heart', 0);
