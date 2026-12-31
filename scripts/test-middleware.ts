@@ -603,6 +603,57 @@ const mockFetch = async (url: string | URL | Request, init?: RequestInit): Promi
         poster: { stringValue: '/film-review-poster.jpg' },
         backdrop: { stringValue: '/film-review-backdrop.jpg' },
         synopsis: { stringValue: 'Film fixture synopsis.' },
+        director: { stringValue: 'Sutradara Fixture' },
+        writer: { stringValue: 'Penulis Fixture' },
+        duration: { stringValue: '2j 12m' },
+        releaseDate: { stringValue: '2026-07-12' },
+        studio: { stringValue: 'Studio Fixture' },
+        genres: {
+          arrayValue: {
+            values: [{ stringValue: 'Sci-Fi' }, { stringValue: 'Thriller' }]
+          }
+        },
+        whereToWatch: {
+          arrayValue: {
+            values: [
+              {
+                mapValue: {
+                  fields: {
+                    platform: { stringValue: 'Netflix' },
+                    type: { stringValue: 'stream' },
+                    badgeColor: { stringValue: '#e50914' }
+                  }
+                }
+              },
+              {
+                mapValue: {
+                  fields: {
+                    platform: { stringValue: 'Bioskop XXI' },
+                    type: { stringValue: 'cinema' },
+                    badgeColor: { stringValue: '#000000' }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        cast: {
+          arrayValue: {
+            values: [
+              { stringValue: 'Pemeran 1' },
+              { stringValue: 'Pemeran 2' },
+              { stringValue: 'Pemeran 3' },
+              { stringValue: 'Pemeran 4' },
+              { stringValue: 'Pemeran 5' },
+              { stringValue: 'Pemeran 6' },
+              { stringValue: 'Pemeran 7' },
+              { stringValue: 'Pemeran 8' },
+              { stringValue: 'Pemeran 9' }
+            ]
+          }
+        },
+        trailerUrl: { stringValue: 'https://www.youtube.com/watch?v=fixture123' },
+        trailerTitle: { stringValue: 'Trailer Fixture' },
       }
     }), {
       status: 200,
@@ -2404,6 +2455,50 @@ async function runCrawlerBodyTests(): Promise<{ passed: number; failed: number }
       !missingNodes.some(node => node?.['@type'] === 'Review') &&
         missingNodes.some(node => node?.['@type'] === 'Article') &&
         !missingRoot.includes('Skor Sotoy 7.5/10')
+    );
+
+    check(
+      'bot review article body includes the bottom film info box with related film data',
+      root.includes('id="review-film-info-box"') &&
+        root.includes('<h2>Info Film</h2>') &&
+        root.includes('<h3>Film Review Fixture</h3>') &&
+        root.includes('<img src="/film-review-poster.jpg" alt="Poster Film Review Fixture"') &&
+        root.includes('<dt>Skor Sotoy</dt><dd>8.5/10</dd>') &&
+        root.includes('<dt>Tahun</dt><dd>2026</dd>') &&
+        root.includes('<dt>Sutradara</dt><dd>Sutradara Fixture</dd>') &&
+        root.includes('<dt>Penulis</dt><dd>Penulis Fixture</dd>') &&
+        root.includes('<dt>Genre</dt><dd>Sci-Fi, Thriller</dd>') &&
+        root.includes('<dt>Durasi</dt><dd>2j 12m</dd>') &&
+        root.includes(
+          '<dt>Tanggal Rilis</dt><dd><time datetime="2026-07-12">12 Juli 2026</time></dd>'
+        ) &&
+        root.includes('<dt>Studio</dt><dd>Studio Fixture</dd>') &&
+        root.includes(
+          '<dt>Platform Nonton</dt><dd>Netflix (stream), Bioskop XXI (cinema)</dd>'
+        ) &&
+        root.includes(
+          '<dt>Pemeran</dt><dd>Pemeran 1, Pemeran 2, Pemeran 3, Pemeran 4, Pemeran 5, Pemeran 6, Pemeran 7, Pemeran 8</dd>'
+        ) &&
+        root.includes(
+          '<dt>Trailer</dt><dd><a href="https://www.youtube.com/watch?v=fixture123" rel="noopener nofollow">Trailer Fixture</a></dd>'
+        ) &&
+        root.includes('<a href="/film/film-review-fixture">Buka Halaman Film</a>')
+    );
+    check(
+      'bot review info box caps cast at 8 and omits the 9th member',
+      !root.includes('Pemeran 9')
+    );
+    check(
+      'bot review with unresolved related film omits the film info box',
+      !missingRoot.includes('id="review-film-info-box"') &&
+        !missingRoot.includes('Info Film')
+    );
+    const nonReviewHtml = await (
+      await middleware(botRequest('/artikel/published-article'))
+    ).text();
+    check(
+      'non-review bot article omits the film info box',
+      !getRootContent(nonReviewHtml).includes('id="review-film-info-box"')
     );
   }
 

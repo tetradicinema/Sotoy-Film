@@ -7,6 +7,7 @@
 import { TWITTER_CREATOR } from '../../utils/seoMetadata.js';
 import { resolveFilmDisplayScore } from '../../utils/filmRatings.js';
 import { buildArticlePath, buildFilmPath, buildCategoryPath } from '../../utils/entityPaths.js';
+import type { FilmInfoBoxModel } from '../../utils/filmInfoBox.js';
 import { pickArticleIsoDate } from './isoDate.js';
 import {
   ABOUT_PAGE_CONTENT,
@@ -1041,13 +1042,91 @@ function buildArticleAlsoReadHtml(
 }
 
 /**
+ * Plain-HTML film info box matching the client box on film/series review
+ * articles. Rows are emitted only when the shared model has actual data.
+ */
+function buildArticleFilmInfoBoxHtml(
+  model: FilmInfoBoxModel | null | undefined
+): string {
+  if (!model || typeof model !== 'object') return '';
+
+  const rows: string[] = [];
+  const addRow = (label: string, valueHtml: string | null | undefined) => {
+    if (!valueHtml) return;
+    rows.push(`<dt>${escapeHtml(label)}</dt><dd>${valueHtml}</dd>`);
+  };
+
+  addRow('Skor Sotoy', model.score ? escapeHtml(model.score) : '');
+  addRow('Tahun', model.year !== null ? escapeHtml(String(model.year)) : '');
+  addRow('Sutradara', model.director ? escapeHtml(model.director) : '');
+  addRow('Penulis', model.writer ? escapeHtml(model.writer) : '');
+  addRow(
+    'Genre',
+    model.genres.length > 0
+      ? model.genres.map(genre => escapeHtml(genre)).join(', ')
+      : ''
+  );
+  addRow('Durasi', model.duration ? escapeHtml(model.duration) : '');
+  addRow(
+    'Tanggal Rilis',
+    model.releaseDate
+      ? `<time datetime="${escapeHtml(model.releaseDate.iso)}">${escapeHtml(model.releaseDate.label)}</time>`
+      : ''
+  );
+  addRow('Studio', model.studio ? escapeHtml(model.studio) : '');
+  addRow(
+    'Platform Nonton',
+    model.whereToWatch.length > 0
+      ? model.whereToWatch
+          .map(entry =>
+            escapeHtml(
+              entry.type ? `${entry.platform} (${entry.type})` : entry.platform
+            )
+          )
+          .join(', ')
+      : ''
+  );
+  addRow(
+    'Pemeran',
+    model.cast.length > 0
+      ? model.cast.map(name => escapeHtml(name)).join(', ')
+      : ''
+  );
+  addRow(
+    'Trailer',
+    model.trailer
+      ? `<a href="${escapeHtml(model.trailer.url)}" rel="noopener nofollow">${escapeHtml(
+          model.trailer.title || 'Tonton Trailer'
+        )}</a>`
+      : ''
+  );
+
+  const posterHtml = model.poster
+    ? `<img src="${escapeHtml(model.poster)}" alt="${escapeHtml(
+        model.title ? `Poster ${model.title}` : 'Poster film'
+      )}" loading="lazy" decoding="async">`
+    : '';
+  const titleHtml = model.title
+    ? `<h3>${escapeHtml(model.title)}</h3>`
+    : '';
+  const rowsHtml = rows.length > 0 ? `<dl>${rows.join('')}</dl>` : '';
+  const filmLinkHtml = model.filmPath
+    ? `<p><a href="${escapeHtml(model.filmPath)}">Buka Halaman Film</a></p>`
+    : '';
+
+  if (!posterHtml && !titleHtml && !rowsHtml && !filmLinkHtml) return '';
+  return `<section id="review-film-info-box"><h2>Info Film</h2>${posterHtml}${titleHtml}${rowsHtml}${filmLinkHtml}</section>`;
+}
+
+/**
  * Builds the structured article body injected inside #root for crawlers.
  * `alsoRead` is the optional "Baca juga" list from the same category scan.
  */
 export function buildArticleBodyHtml(
   data: Record<string, any>,
   alsoRead?: ArticleAlsoReadLink[] | null,
-  reviewScoreLabel?: string | null
+  reviewScoreLabel?: string | null,
+  filmInfoBox?: FilmInfoBoxModel | null
 ): string {
   if (!data || typeof data !== 'object') return '';
 
@@ -1118,12 +1197,13 @@ export function buildArticleBodyHtml(
 
   const related = buildArticleRelatedHtml(data);
   const alsoReadHtml = buildArticleAlsoReadHtml(alsoRead);
+  const filmInfoBoxHtml = buildArticleFilmInfoBoxHtml(filmInfoBox);
   const budget =
     ARTICLE_TEXT_MAX_LENGTH -
-    `<article>${parts.join('')}${alsoReadHtml}${related}</article>`.length;
+    `<article>${parts.join('')}${alsoReadHtml}${related}${filmInfoBoxHtml}</article>`.length;
   parts.push(capStructuredHtml(renderArticleContentHtml(data), budget));
 
-  return `<article>${parts.join('')}${alsoReadHtml}${related}</article>`;
+  return `<article>${parts.join('')}${alsoReadHtml}${related}${filmInfoBoxHtml}</article>`;
 }
 
 export interface AuthorBodyProfile {

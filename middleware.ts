@@ -57,6 +57,7 @@ import { hasFilmEditorialValue } from './src/utils/filmIndexing.js';
 import type { User } from './src/types/index.js';
 import { resolveAggregateRating } from './src/utils/aggregateRating.js';
 import { getArticleReviewKind, isValidReviewRating } from './src/utils/articleReview.js';
+import { buildReviewFilmInfoBox } from './src/utils/filmInfoBox.js';
 import {
   buildReviewJsonLd,
   formatReviewScoreLabel,
@@ -1418,37 +1419,46 @@ export default async function middleware(request: Request): Promise<Response> {
       : [];
     const articleSchemaDescription = stripHtmlTags(rawDescription).slice(0, 250);
 
-    // Review JSON-LD: only for live film/series reviews with a valid 1-10 score
-    // and a related film document we can actually resolve. Gear reviews and
-    // non-review articles never enter this branch.
+    // Film/series review extras: resolve the related film once for both the
+    // Review JSON-LD (when score/author are valid) and the bottom film info
+    // box (whenever the related film resolves). Gear/non-review articles never
+    // enter this branch.
     let articleReviewSchema: ReviewJsonLdOutput | null = null;
     let articleReviewScoreLabel: string | null = null;
+    let articleFilmInfoBox: ReturnType<typeof buildReviewFilmInfoBox> = null;
     if (
       collection === 'articles' &&
-      getArticleReviewKind(data.subCategory) === 'film' &&
-      isValidReviewRating(data.reviewRating)
+      getArticleReviewKind(data.subCategory) === 'film'
     ) {
       const relatedFilmId =
         typeof data.relatedFilmId === 'string' ? data.relatedFilmId.trim() : '';
       if (relatedFilmId) {
+        const needsReviewSchema = isValidReviewRating(data.reviewRating);
         const [filmDoc, authorProfile] = await Promise.all([
           fetchFullEntityDoc('films', relatedFilmId, deadlineSignal),
-          authorId ? fetchAuthorProfileForSeo(authorId) : Promise.resolve(null),
+          needsReviewSchema && authorId
+            ? fetchAuthorProfileForSeo(authorId)
+            : Promise.resolve(null),
         ]);
         const resolvedFilm = filmDoc
           ? { ...filmDoc, id: filmDoc.id || relatedFilmId }
           : null;
-        articleReviewSchema = buildReviewJsonLd({
-          article: data as any,
-          film: resolvedFilm,
-          authorName:
-            authorProfile?.status === 'ok' ? authorProfile.data?.name : undefined,
-          canonicalUrl,
-        });
-        if (articleReviewSchema) {
-          articleReviewScoreLabel = formatReviewScoreLabel(
-            articleReviewSchema.reviewRating.ratingValue
-          );
+        if (resolvedFilm) {
+          articleFilmInfoBox = buildReviewFilmInfoBox(data as any, resolvedFilm);
+        }
+        if (needsReviewSchema) {
+          articleReviewSchema = buildReviewJsonLd({
+            article: data as any,
+            film: resolvedFilm,
+            authorName:
+              authorProfile?.status === 'ok' ? authorProfile.data?.name : undefined,
+            canonicalUrl,
+          });
+          if (articleReviewSchema) {
+            articleReviewScoreLabel = formatReviewScoreLabel(
+              articleReviewSchema.reviewRating.ratingValue
+            );
+          }
         }
       }
     }
@@ -1573,7 +1583,12 @@ export default async function middleware(request: Request): Promise<Response> {
         alsoRead = [];
       }
       bodyHtml = withSiteChrome(
-        buildArticleBodyHtml(data, alsoRead, articleReviewScoreLabel)
+        buildArticleBodyHtml(
+          data,
+          alsoRead,
+          articleReviewScoreLabel,
+          articleFilmInfoBox
+        )
       );
     }
     if (deadlineSignal.aborted) {

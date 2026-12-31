@@ -1,5 +1,4 @@
 import React from 'react';
-import { Star } from 'lucide-react';
 import { FilmItem, HomepageSectionKey } from '../../types';
 import { getCardRating } from '../../utils/filmCardRating';
 import { getCardGenres } from '../../utils/filmGenres';
@@ -7,6 +6,7 @@ import { tmdbPosterSized } from '../../utils/tmdbImage';
 import { buildFilmPath } from '../../utils/entityPaths';
 import { SmartLink } from '../Common/SmartLink';
 import { CollectionPickerPopover } from '../Common/CollectionPickerPopover';
+import { ScoreBadge } from '../Common/ScoreBadge';
 
 export interface FilmDbCardProps {
   film: FilmItem;
@@ -97,24 +97,8 @@ export const FilmDbCard: React.FC<FilmDbCardProps> = ({
           />
         </div>
 
-        <div
-          className={`absolute bottom-2 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 ${
-            rating.kind === 'score'
-              ? 'bg-[#0A0A0A] border-[#FFD000]'
-              : 'bg-[#0A0A0A] border-slate-600'
-          }`}
-        >
-          {rating.kind === 'score' ? (
-            <>
-              <Star className="w-3.5 h-3.5 shrink-0 text-[#FFD000] fill-current" />
-              <span className="text-lg font-black text-white leading-none tabular-nums">
-                {rating.text}
-              </span>
-              <span className="text-[10px] font-bold text-slate-400 leading-none">/10</span>
-            </>
-          ) : (
-            <span className="text-[10px] font-bold text-slate-400">Belum ada skor</span>
-          )}
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10">
+          <ScoreBadge score={rating.kind === 'score' ? rating.text : null} />
         </div>
       </div>
 

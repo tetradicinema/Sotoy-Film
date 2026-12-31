@@ -42,7 +42,10 @@ import {
   formatReviewScoreLabel,
   normalizeReviewAuthorName,
 } from '../../utils/reviewJsonLd';
+import { buildReviewFilmInfoBox } from '../../utils/filmInfoBox';
+import { ReviewFilmInfoBox } from '../Common/ReviewFilmInfoBox';
 import { StarRating } from '../Common/StarRating';
+import { ScoreBadge } from '../Common/ScoreBadge';
 import { AddToCollectionModal } from '../Modals/AddToCollectionModal';
 import { CollectionPickerPopover } from '../Common/CollectionPickerPopover';
 import { AdBannerSlot } from '../Common/AdBannerSlot';
@@ -364,6 +367,7 @@ export const ArticleDetailPage: React.FC = () => {
   const reviewScoreLabel = reviewSchema
     ? formatReviewScoreLabel(reviewSchema.reviewRating.ratingValue)
     : null;
+  const filmInfoBox = buildReviewFilmInfoBox(article, relatedFilm);
 
   return (
     <div className="min-h-screen py-8">
@@ -440,14 +444,12 @@ export const ArticleDetailPage: React.FC = () => {
           </h1>
 
           {/* Visible Skor Sotoy for the Review JSON-LD ratingValue */}
-          {reviewScoreLabel && (
-            <div
+          {reviewScoreLabel && reviewSchema && (
+            <ScoreBadge
               id="article-review-score"
-              className="inline-flex items-center gap-2 rounded-xl border border-[#FF2E7E]/40 bg-[#FF2E7E]/10 px-3.5 py-2 text-xs sm:text-sm font-black text-[#FF2E7E]"
-            >
-              <Star className="w-4 h-4 fill-current" />
-              <span>{reviewScoreLabel}</span>
-            </div>
+              score={reviewSchema.reviewRating.ratingValue}
+              label="Skor Sotoy"
+            />
           )}
 
           {/* Excerpt */}
@@ -621,6 +623,9 @@ export const ArticleDetailPage: React.FC = () => {
               <span>Bagikan Sekarang</span>
             </button>
           </div>
+
+          {/* Bottom Film Info Box: only for film/series reviews with a resolvable related film */}
+          {filmInfoBox && <ReviewFilmInfoBox model={filmInfoBox} />}
         </article>
 
         {/* Section Film Terkait: Opsi Memberikan Ulasan & Skor Sotoy */}

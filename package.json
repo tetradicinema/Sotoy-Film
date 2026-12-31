@@ -76,6 +76,7 @@
     "test:article-review-score": "node --import tsx scripts/test-article-review-score.ts",
     "test:review-backfill-apply": "node --import tsx --test scripts/test-review-backfill-apply.ts",
     "test:review-jsonld": "node --import tsx scripts/test-review-jsonld.ts",
+    "test:film-info-box": "node --import tsx scripts/test-review-film-info.ts",
     "test:functions": "npm --prefix functions test",
     "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-sotoy-review-rules --config firebase.rules-test.json \"node --import tsx --test scripts/test-firestore-rules.ts\"",
     "test:rules:run": "node --import tsx --test scripts/test-firestore-rules.ts"
