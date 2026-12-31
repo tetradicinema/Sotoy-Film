@@ -1,8 +1,9 @@
 /**
- * Backfill Review Articles (DRY-RUN ONLY, read-only)
+ * Backfill Review Articles (read-only report by default, guarded --apply path)
  *
- * Scans published review articles (`reviews` and `gear-reviews`) and reports
- * what Phase 2+ would sync into the film review pipeline:
+ * Default (no flags): DRY-RUN report only. Scans published review articles
+ * (`reviews` and `gear-reviews`) and reports what Phase 2+ would sync into the
+ * film review pipeline:
  * - author id + live role from the users collection (never the embedded role)
  * - primary film (relatedFilmId) and whether the film document exists
  * - proposed rating: explicit `reviewRating`, or extracted from
@@ -14,8 +15,29 @@
  *   `computeFilmAggregate` via `buildAggregateUpdate`)
  * - gear review articles in a separate section (no film aggregate changes)
  *
- * Safety rules:
- * - DRY-RUN ONLY. There is no `--apply` flag and no Firestore writes.
+ * Guarded apply path (`--apply`):
+ * - Reads ONLY scripts/review-backfill-manifest.csv (articleId,rating). It
+ *   never re-extracts ratings from article text.
+ * - Skips missing/non-live articles and articles whose `reviewRating` already
+ *   equals the manifest value.
+ * - Writes ONLY the `reviewRating` field using a single-field update mask
+ *   (updateMask = reviewRating) with a lastUpdateTime precondition, so
+ *   dateModified, updatedAt, publish dates and every other field stay
+ *   untouched. Articles changed meanwhile fail the precondition and are
+ *   skipped.
+ * - Before any write, saves a JSON backup of affected articles to
+ *   data/backups/ (git-ignored).
+ * - After each article write, calls the shared `syncArticleReview` service
+ *   from functions/src for that article (idempotent). `--sync-mode shadow`
+ *   (default) only prints planned sync actions; `--sync-mode apply` writes
+ *   ratings/links through the shared service.
+ * - `--only <articleId>` limits the run to one manifest article (canary).
+ * - Credentials are Application Default Credentials only
+ *   (`gcloud auth application-default login`). GOOGLE_APPLICATION_CREDENTIALS
+ *   and key files are refused on the apply path.
+ *
+ * Safety rules (default report):
+ * - No Firestore writes.
  * - Writes data/review-articles-backfill.csv and
  *   data/review-articles-report.json for inspection.
  * - Uses Firebase Admin when GOOGLE_APPLICATION_CREDENTIALS is set; otherwise
@@ -24,13 +46,20 @@
  *
  * Usage:
  *   npx tsx scripts/backfill-review-articles.ts
+ *   npx tsx scripts/backfill-review-articles.ts --apply [--only <articleId>]
+ *       [--sync-mode shadow|apply]
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getFirestore, type QuerySnapshot } from 'firebase-admin/firestore';
+import { applicationDefault, initializeApp, getApps, getApp } from 'firebase-admin/app';
+import {
+  getFirestore,
+  type Firestore,
+  type QuerySnapshot,
+  type Timestamp,
+} from 'firebase-admin/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type { Article, FilmItem } from '../src/types';
 import { isArticleLive } from '../src/utils/articleDates.js';
@@ -39,15 +68,20 @@ import {
   buildCriticRatingId,
   getArticleReviewKind,
   getReviewArticleAuthorId,
+  isPlainArticleId,
   isValidReviewRating,
   REVIEW_RATING_MAX,
   REVIEW_RATING_MIN,
   type ReviewArticleSnapshot,
 } from '../src/utils/articleReview.js';
+import { syncArticleReview, type ArticleSyncResult } from '../functions/src/articleSync.js';
+import { createAdminSyncStore } from '../functions/src/adminStore.js';
 import { buildAggregateUpdate } from './backfill-film-aggregates.js';
 
 export const CSV_PATH = resolve(process.cwd(), 'data', 'review-articles-backfill.csv');
 export const REPORT_PATH = resolve(process.cwd(), 'data', 'review-articles-report.json');
+export const MANIFEST_PATH = resolve(process.cwd(), 'scripts', 'review-backfill-manifest.csv');
+export const BACKUP_DIR = resolve(process.cwd(), 'data', 'backups');
 const SAMPLE_LIMIT = 20;
 
 // ---------------------------------------------------------------------------
@@ -906,6 +940,495 @@ export const buildBackfillCsv = (report: ReviewBackfillReport): string => {
 };
 
 // ---------------------------------------------------------------------------
+// Manifest + guarded --apply path (exported for test-review-backfill-apply.ts)
+// ---------------------------------------------------------------------------
+
+export interface ReviewBackfillManifestEntry {
+  articleId: string;
+  rating: number;
+}
+
+export type ReviewBackfillSyncMode = 'shadow' | 'apply';
+
+export interface ReviewBackfillCliOptions {
+  apply: boolean;
+  only?: string;
+  syncMode: ReviewBackfillSyncMode;
+}
+
+/** Parses scripts/review-backfill-manifest.csv (`articleId,rating`). */
+export const parseReviewBackfillManifest = (csv: string): ReviewBackfillManifestEntry[] => {
+  const rows = csv
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (rows.length === 0) throw new Error('Manifest is empty');
+  const header = rows[0].split(',').map(cell => cell.trim());
+  if (header.length !== 2 || header[0] !== 'articleId' || header[1] !== 'rating') {
+    throw new Error('Manifest header must be exactly: articleId,rating');
+  }
+  const seen = new Set<string>();
+  const entries: ReviewBackfillManifestEntry[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const cells = rows[i].split(',').map(cell => cell.trim());
+    if (cells.length !== 2) {
+      throw new Error(`Manifest row ${i + 1} must have exactly 2 columns`);
+    }
+    const [articleId, rawRating] = cells;
+    if (!isPlainArticleId(articleId)) {
+      throw new Error(`Manifest row ${i + 1} has invalid articleId: ${articleId}`);
+    }
+    if (seen.has(articleId)) {
+      throw new Error(`Manifest contains duplicate articleId: ${articleId}`);
+    }
+    const rating = rawRating === '' ? Number.NaN : Number(rawRating);
+    if (!isValidReviewRating(rating)) {
+      throw new Error(`Manifest row ${i + 1} has invalid rating: ${rawRating}`);
+    }
+    seen.add(articleId);
+    entries.push({ articleId, rating });
+  }
+  if (entries.length === 0) throw new Error('Manifest has no entries');
+  return entries;
+};
+
+export const loadReviewBackfillManifest = async (
+  path: string = MANIFEST_PATH
+): Promise<ReviewBackfillManifestEntry[]> =>
+  parseReviewBackfillManifest(await readFile(path, 'utf8'));
+
+export const parseReviewBackfillCliOptions = (argv: string[]): ReviewBackfillCliOptions => {
+  let apply = false;
+  let only: string | undefined;
+  let syncMode: ReviewBackfillSyncMode = 'shadow';
+  let syncModeSpecified = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const takeValue = (): string => {
+      const eq = arg.indexOf('=');
+      if (eq >= 0) {
+        const inline = arg.slice(eq + 1);
+        if (!inline.trim()) throw new Error(`Missing value for ${arg}`);
+        return inline;
+      }
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(`Missing value for ${arg}`);
+      }
+      i++;
+      return next;
+    };
+
+    if (arg === '--apply') {
+      apply = true;
+    } else if (arg === '--only' || arg.startsWith('--only=')) {
+      const raw = takeValue().trim();
+      if (!isPlainArticleId(raw)) {
+        throw new Error('--only must be a plain article id');
+      }
+      if (only) throw new Error('--only may only be provided once');
+      only = raw;
+    } else if (arg === '--sync-mode' || arg.startsWith('--sync-mode=')) {
+      const raw = takeValue().trim().toLowerCase();
+      if (raw !== 'shadow' && raw !== 'apply') {
+        throw new Error('--sync-mode must be shadow or apply');
+      }
+      if (syncModeSpecified) throw new Error('--sync-mode may only be provided once');
+      syncMode = raw;
+      syncModeSpecified = true;
+    } else {
+      throw new Error(`Unknown flag: ${arg}`);
+    }
+  }
+
+  if (!apply && (only !== undefined || syncModeSpecified)) {
+    throw new Error(
+      '--only and --sync-mode require --apply (no --apply means read-only report dry-run)'
+    );
+  }
+
+  return {
+    apply,
+    ...(only !== undefined ? { only } : {}),
+    syncMode,
+  };
+};
+
+export interface ArticleSnapshotRecord {
+  exists: boolean;
+  data: Record<string, any> | null;
+  updateTime: unknown;
+}
+
+export interface ArticleReviewRatingWrite {
+  /** Firestore updateMask: the ONLY field this script may ever write. */
+  updateMask: readonly ['reviewRating'];
+  data: { reviewRating: number };
+  precondition: { lastUpdateTime: unknown };
+}
+
+/** Minimal Firestore surface used by the apply path, injectable for tests. */
+export interface ReviewBackfillApplyStore {
+  getArticle(articleId: string): Promise<ArticleSnapshotRecord>;
+  updateArticleReviewRating(
+    articleId: string,
+    write: ArticleReviewRatingWrite
+  ): Promise<void>;
+}
+
+export const createAdminReviewApplyStore = (db: Firestore): ReviewBackfillApplyStore => ({
+  async getArticle(articleId: string): Promise<ArticleSnapshotRecord> {
+    const snap = await db.collection('articles').doc(articleId).get();
+    if (!snap.exists) return { exists: false, data: null, updateTime: null };
+    const data = snap.data();
+    return {
+      exists: true,
+      data: data ? { ...(data as Record<string, any>) } : null,
+      updateTime: snap.updateTime ?? null,
+    };
+  },
+  async updateArticleReviewRating(articleId, write) {
+    if (write.updateMask.length !== 1 || write.updateMask[0] !== 'reviewRating') {
+      throw new Error('Refusing write: updateMask must be exactly reviewRating');
+    }
+    const keys = Object.keys(write.data);
+    if (keys.length !== 1 || keys[0] !== 'reviewRating') {
+      throw new Error('Refusing write: payload must contain only reviewRating');
+    }
+    if (write.precondition.lastUpdateTime == null) {
+      throw new Error('Refusing write: lastUpdateTime precondition is required');
+    }
+    const ref = db.collection('articles').doc(articleId);
+    // The Admin SDK turns this single-field update into updateMask
+    // ["reviewRating"], so every other field (updatedAt, dateModified,
+    // publishedAt, publishedAtTimestamp, ...) is untouched.
+    await ref.update(
+      { reviewRating: write.data.reviewRating },
+      { lastUpdateTime: write.precondition.lastUpdateTime as Timestamp }
+    );
+  },
+});
+
+export type ReviewBackfillSyncArticle = (options: {
+  articleId: string;
+  before: Record<string, any> | null;
+  after: Record<string, any> | null;
+  mode: ReviewBackfillSyncMode;
+  trigger: 'article-write';
+  now?: Date;
+}) => Promise<ArticleSyncResult>;
+
+export type ReviewBackfillSkipReason =
+  | 'not-found'
+  | 'not-live'
+  | 'already-equal'
+  | 'missing-precondition'
+  | 'failed-precondition';
+
+export interface ReviewBackfillArticleResult {
+  articleId: string;
+  rating: number;
+  status: 'updated' | 'skipped' | 'error';
+  reason?: ReviewBackfillSkipReason;
+  sync?: ArticleSyncResult | null;
+  error?: string;
+}
+
+export interface ReviewBackfillApplySummary {
+  manifestCount: number;
+  selectedCount: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+  backupPath: string | null;
+  results: ReviewBackfillArticleResult[];
+}
+
+export interface RunReviewBackfillApplyOptions {
+  manifest: ReviewBackfillManifestEntry[];
+  store: ReviewBackfillApplyStore;
+  syncArticle: ReviewBackfillSyncArticle;
+  syncMode?: ReviewBackfillSyncMode;
+  only?: string;
+  now?: Date;
+  backupDir?: string;
+  log?: (message: string) => void;
+}
+
+const isFailedPrecondition = (err: unknown): boolean => {
+  const code = (err as { code?: unknown })?.code;
+  const message = String((err as { message?: unknown })?.message || '');
+  return (
+    code === 9 ||
+    code === 'failed-precondition' ||
+    code === 'FAILED_PRECONDITION' ||
+    message.includes('FAILED_PRECONDITION') ||
+    message.includes('9 FAILED_PRECONDITION')
+  );
+};
+
+const backupJsonReplacer = (_key: string, value: any): any => {
+  if (
+    value &&
+    typeof value === 'object' &&
+    typeof value.toDate === 'function' &&
+    typeof value.toMillis === 'function'
+  ) {
+    try {
+      return value.toDate().toISOString();
+    } catch {
+      return value;
+    }
+  }
+  return value;
+};
+
+export const formatSyncPlanLines = (
+  result: ArticleSyncResult,
+  syncMode: ReviewBackfillSyncMode
+): string[] => {
+  const lines: string[] = [];
+  const actions = result.plan?.actions ?? [];
+  if (!result.plan) {
+    lines.push(`Sync (${syncMode}) ${result.articleId}: skipped (${result.skipped ? 'mode/skipped' : 'no plan'})`);
+    return lines;
+  }
+  if (actions.length === 0) {
+    lines.push(`Sync (${syncMode}) ${result.articleId}: no rating actions planned`);
+  } else {
+    lines.push(`Sync (${syncMode}) ${result.articleId}: ${actions.length} planned action(s)`);
+    for (const action of actions) {
+      if (action.type === 'upsert') {
+        lines.push(
+          `  - upsert article=${action.articleId} film=${action.filmId} author=${action.authorId}` +
+            ` ratingId=${action.ratingId} score=${action.fields.score} create=${action.create}`
+        );
+      } else if (action.type === 'restore-manual') {
+        lines.push(
+          `  - restore-manual article=${action.articleId} film=${action.filmId}` +
+            ` author=${action.authorId} ratingId=${action.ratingId} score=${action.previousManual.score}`
+        );
+      } else {
+        lines.push(
+          `  - delete article=${action.articleId} film=${action.filmId}` +
+            ` author=${action.authorId} ratingId=${action.ratingId}`
+        );
+      }
+    }
+  }
+  for (const link of result.plan.links) {
+    lines.push(
+      `  - link article=${link.articleId} film=${link.filmId} ratingId=${link.ratingId} score=${link.score}`
+    );
+  }
+  if (result.plan.removeLinkArticleIds.length > 0) {
+    lines.push(`  - remove links: ${result.plan.removeLinkArticleIds.join(', ')}`);
+  }
+  if (result.plan.winners.length > 0) {
+    lines.push(
+      `  - winners: ${result.plan.winners
+        .map(
+          winner =>
+            `${winner.filmId}/${winner.authorId}->${winner.articleId ?? '(none)'}`
+        )
+        .join(', ')}`
+    );
+  }
+  if (result.shadowLogged) {
+    lines.push('  - shadow mode: no rating/link writes performed');
+  } else if (typeof result.changed === 'number') {
+    lines.push(`  - applied writes: ${result.changed}`);
+  }
+  return lines;
+};
+
+export const runReviewBackfillApply = async (
+  options: RunReviewBackfillApplyOptions
+): Promise<ReviewBackfillApplySummary> => {
+  const now = options.now ?? new Date();
+  const syncMode = options.syncMode ?? 'shadow';
+  const backupDir = options.backupDir ?? BACKUP_DIR;
+  const log = options.log ?? ((message: string) => console.log(message));
+
+  if (options.only !== undefined && !isPlainArticleId(options.only)) {
+    throw new Error('--only must be a plain article id');
+  }
+  const selected = options.only
+    ? options.manifest.filter(entry => entry.articleId === options.only)
+    : options.manifest;
+  if (options.only && selected.length === 0) {
+    throw new Error(`--only article is not in the manifest: ${options.only}`);
+  }
+
+  interface PlannedWrite {
+    index: number;
+    entry: ReviewBackfillManifestEntry;
+    before: Record<string, any>;
+    after: Record<string, any>;
+    updateTime: unknown;
+  }
+
+  const resultByIndex = new Map<number, ReviewBackfillArticleResult>();
+  const planned: PlannedWrite[] = [];
+
+  for (let index = 0; index < selected.length; index++) {
+    const entry = selected[index];
+    const snapshot = await options.store.getArticle(entry.articleId);
+    if (!snapshot.exists || !snapshot.data) {
+      resultByIndex.set(index, {
+        articleId: entry.articleId,
+        rating: entry.rating,
+        status: 'skipped',
+        reason: 'not-found',
+      });
+      continue;
+    }
+    if (!isArticleLive(snapshot.data as ReviewArticleSnapshot, now)) {
+      resultByIndex.set(index, {
+        articleId: entry.articleId,
+        rating: entry.rating,
+        status: 'skipped',
+        reason: 'not-live',
+      });
+      continue;
+    }
+    if (snapshot.data.reviewRating === entry.rating) {
+      resultByIndex.set(index, {
+        articleId: entry.articleId,
+        rating: entry.rating,
+        status: 'skipped',
+        reason: 'already-equal',
+      });
+      continue;
+    }
+    if (snapshot.updateTime == null) {
+      resultByIndex.set(index, {
+        articleId: entry.articleId,
+        rating: entry.rating,
+        status: 'skipped',
+        reason: 'missing-precondition',
+      });
+      continue;
+    }
+    const before = { ...snapshot.data };
+    planned.push({
+      index,
+      entry,
+      before,
+      after: { ...before, reviewRating: entry.rating },
+      updateTime: snapshot.updateTime,
+    });
+  }
+
+  const errors: string[] = [];
+  let backupPath: string | null = null;
+
+  if (planned.length > 0) {
+    const timestamp = now.toISOString().replace(/[:.]/g, '-');
+    backupPath = resolve(backupDir, `review-articles-backup-${timestamp}.json`);
+    await mkdir(dirname(backupPath), { recursive: true });
+    const backup = {
+      generatedAt: now.toISOString(),
+      mode: 'apply',
+      syncMode,
+      ...(options.only ? { only: options.only } : {}),
+      entries: planned.map(item => ({
+        articleId: item.entry.articleId,
+        updateTime: item.updateTime,
+        before: item.before,
+        new: { reviewRating: item.entry.rating },
+      })),
+    };
+    await writeFile(
+      backupPath,
+      `${JSON.stringify(backup, backupJsonReplacer, 2)}\n`,
+      'utf8'
+    );
+    log(`Backup written to: ${backupPath} (${planned.length} article(s))`);
+  } else {
+    log('No articles need a reviewRating write; no backup written.');
+  }
+
+  for (const item of planned) {
+    const { entry } = item;
+    try {
+      await options.store.updateArticleReviewRating(entry.articleId, {
+        updateMask: ['reviewRating'],
+        data: { reviewRating: entry.rating },
+        precondition: { lastUpdateTime: item.updateTime },
+      });
+    } catch (err: any) {
+      if (isFailedPrecondition(err)) {
+        resultByIndex.set(item.index, {
+          articleId: entry.articleId,
+          rating: entry.rating,
+          status: 'skipped',
+          reason: 'failed-precondition',
+        });
+        log(`Skipped ${entry.articleId}: changed during run (lastUpdateTime precondition failed).`);
+      } else {
+        const message = err?.message || String(err);
+        errors.push(`${entry.articleId}: ${message}`);
+        resultByIndex.set(item.index, {
+          articleId: entry.articleId,
+          rating: entry.rating,
+          status: 'error',
+          error: message,
+        });
+        log(`Error updating ${entry.articleId}: ${message}`);
+      }
+      continue;
+    }
+
+    log(`Updated ${entry.articleId}: reviewRating=${entry.rating} (mask: reviewRating)`);
+
+    let syncResult: ArticleSyncResult | null = null;
+    let syncError: string | undefined;
+    try {
+      syncResult = await options.syncArticle({
+        articleId: entry.articleId,
+        before: item.before,
+        after: item.after,
+        mode: syncMode,
+        trigger: 'article-write',
+        now,
+      });
+    } catch (err: any) {
+      syncError = err?.message || String(err);
+      errors.push(`${entry.articleId} sync: ${syncError}`);
+    }
+
+    const result: ReviewBackfillArticleResult = {
+      articleId: entry.articleId,
+      rating: entry.rating,
+      status: 'updated',
+      sync: syncResult,
+      ...(syncError ? { error: `sync failed: ${syncError}` } : {}),
+    };
+    resultByIndex.set(item.index, result);
+
+    if (syncResult) {
+      for (const line of formatSyncPlanLines(syncResult, syncMode)) log(line);
+    } else if (syncError) {
+      log(`Sync failed for ${entry.articleId}: ${syncError}`);
+    }
+  }
+
+  const results = selected.map((_, index) => resultByIndex.get(index)!);
+  return {
+    manifestCount: options.manifest.length,
+    selectedCount: selected.length,
+    updated: results.filter(result => result.status === 'updated').length,
+    skipped: results.filter(result => result.status === 'skipped').length,
+    errors,
+    backupPath,
+    results,
+  };
+};
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
@@ -917,13 +1440,105 @@ async function writeOutputs(report: ReviewBackfillReport): Promise<void> {
   console.log(`Report written to: ${REPORT_PATH}`);
 }
 
+function printUsage(): void {
+  console.error('Usage:');
+  console.error('  npx tsx scripts/backfill-review-articles.ts');
+  console.error('  npx tsx scripts/backfill-review-articles.ts --apply [--only <articleId>]');
+  console.error('      [--sync-mode shadow|apply]');
+}
+
+async function runReviewBackfillApplyCli(cli: ReviewBackfillCliOptions): Promise<void> {
+  if (process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()) {
+    throw new Error(
+      'GOOGLE_APPLICATION_CREDENTIALS is set. --apply uses Application Default Credentials (ADC) only; ' +
+        'unset it and run `gcloud auth application-default login`. Key files are never read or created.'
+    );
+  }
+
+  const manifest = await loadReviewBackfillManifest();
+  const applyAppName = 'review-backfill-apply';
+  const existingApp = getApps().find(app => app.name === applyAppName);
+  const app =
+    existingApp ??
+    initializeApp(
+      {
+        credential: applicationDefault(),
+        projectId: firebaseConfig.projectId,
+        storageBucket: firebaseConfig.storageBucket || undefined,
+      },
+      applyAppName
+    );
+  const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const db = getFirestore(app, databaseId);
+  const syncStore = createAdminSyncStore(db);
+
+  console.log('=====================================================');
+  console.log('Review Articles Backfill (APPLY MODE)');
+  console.log('=====================================================');
+  console.log('Credentials: Application Default Credentials (ADC)');
+  console.log(`Target Firestore database: ${databaseId}`);
+  console.log(`Manifest: ${MANIFEST_PATH} (${manifest.length} entries)`);
+  console.log(`Sync mode: ${cli.syncMode}${cli.syncMode === 'shadow' ? ' (default; planned only)' : ''}`);
+  if (cli.only) console.log(`Canary filter (--only): ${cli.only}`);
+  console.log('');
+
+  const summary = await runReviewBackfillApply({
+    manifest,
+    store: createAdminReviewApplyStore(db),
+    syncArticle: options => syncArticleReview(syncStore, options),
+    syncMode: cli.syncMode,
+    ...(cli.only ? { only: cli.only } : {}),
+    backupDir: BACKUP_DIR,
+  });
+
+  console.log('\n=====================================================');
+  console.log('APPLY SUMMARY');
+  console.log('=====================================================');
+  console.table(
+    summary.results.map(result => ({
+      Article: result.articleId,
+      Rating: result.rating,
+      Status: result.status,
+      Reason: result.reason ?? result.error ?? '',
+      Sync: result.sync
+        ? `${result.sync.mode}${
+            typeof result.sync.changed === 'number'
+              ? ` (changed ${result.sync.changed})`
+              : result.sync.shadowLogged
+                ? ' (planned only)'
+                : ''
+          }`
+        : '',
+    }))
+  );
+  console.log(`Manifest entries:                  ${summary.manifestCount}`);
+  console.log(`Selected entries:                  ${summary.selectedCount}`);
+  console.log(`Updated:                           ${summary.updated}`);
+  console.log(`Skipped:                           ${summary.skipped}`);
+  console.log(`Errors:                            ${summary.errors.length}`);
+  console.log(`Backup file:                       ${summary.backupPath ?? '(none)'}`);
+  summary.errors.slice(0, 10).forEach(message => console.error(`  - ${message}`));
+  console.log('=====================================================\n');
+
+  if (summary.errors.length > 0) {
+    throw new Error(`Apply completed with ${summary.errors.length} error(s)`);
+  }
+}
+
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  if (args.length > 0) {
-    console.error(`[Fatal] Unexpected argument: ${args[0]}`);
-    console.error('This backfill report is read-only; there is no --apply flag.');
-    console.error('Usage: npx tsx scripts/backfill-review-articles.ts');
+  let cli: ReviewBackfillCliOptions;
+  try {
+    cli = parseReviewBackfillCliOptions(process.argv.slice(2));
+  } catch (err: any) {
+    console.error(`[Fatal] ${err?.message || String(err)}`);
+    printUsage();
     process.exit(1);
+    return;
+  }
+
+  if (cli.apply) {
+    await runReviewBackfillApplyCli(cli);
+    return;
   }
 
   const useAdmin = Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim());

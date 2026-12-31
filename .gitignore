@@ -56,3 +56,6 @@ backups/
 # Generated at build by scripts/generate-sitemap.ts
 public/sitemap-static.xml
 data/article-audit.csv
+
+# Review backfill apply backups (local, never committed)
+data/backups/
